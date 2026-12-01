@@ -4,6 +4,7 @@
 構成:
   build.py
   channels.json   ... チャンネルコーナーの内容
+  blog.txt        ... ブログタブの設定 (表示するXのアカウント・件数など)
   fukyou.txt      ... 布教部屋の中身 (部屋 → 項目 → 詳細ページ)。書き方は先頭の注釈を見る
   pages/          ... お遊びコーナーに並べるHTMLを置く場所。.html を置くと一覧に自動で入る
   siryou/         ... 壁紙 (wallpaper.mp4) と 入場画面のアニメ (op.mp4) などを置く場所
@@ -2112,25 +2113,117 @@ TABS_JS = r"""
 })();
 """
 
-# ============================================================
-#  ブログタブ (Xの自分の投稿を、そのまま表示する)
+# ---------- ブログタブ (blog.txt) ----------
+# Xの自分の投稿を、そのまま表示する。設定は全部 blog.txt に書く (build.py は触らなくてよい)。
 #  ・APIキーは不要。Xの公式の埋め込みを使う。画像・動画・音声もXのサーバーから直接読むので、こちらの容量は使わない。
-#  ・ブログタブを開く (またはタブに触れる) まで、Xへの通信は一切しない。サイトの最初の表示は遅くならない。
-#  ・ここの設定だけ書き換えれば、あとは python build.py で反映される。
-# ============================================================
-BLOG_SCREEN_NAME = "eroich1919810"   # 表示するアカウント (@なし)
-BLOG_TWEET_LIMIT = 5                 # 最新の何件を出すか (1〜20。少ないほど速い)
-# ★保険: Xにログインしていない人には、タイムラインが空になることがある (Xの不具合)。
-#   確実に見せたい投稿があるときは、URLをここに入れる。入れると、タイムラインの代わりにその投稿だけを出す。
-#   例: BLOG_MANUAL_TWEETS = ["https://x.com/eroich1919810/status/1234567890123456789"]
-BLOG_MANUAL_TWEETS: list = []
-BLOG_TIMEOUT_SEC = 15                # この秒数たっても出なければ「読み込めませんでした」を出す
+#  ・先読み「する」: サイトに入ったあと、裏で先にXを読み込んでおく → ブログタブを開いたときには出来上がっている。
+#    「しない」: ブログタブを開く (またはタブに触れる) まで、Xへの通信は一切しない。
+BLOG_FILE = BASE / "blog.txt"
+
+BLOG_DEFAULT = """// ===== ブログタブの設定はこのファイルだけで編集します (保存すると自動で公開サイトに反映) =====
+// ・// で始まる行は無視されます (メモ用)
+// ・「項目: 値」の形で書きます。: は全角の ： でもOK
+
+// 表示するXのアカウント (@は付けても付けなくてもOK。プロフィールのURLを貼ってもOK)
+アカウント: eroich1919810
+
+// 最新の何件を出すか (1〜20)。少ないほど速く表示されます
+件数: 5
+
+// サイトに入ったあと、裏で先にXを読み込んでおく (する / しない)
+// 「する」だと、ブログタブを開いたときにはもう出来上がっていて速いです
+先読み: する
+
+// この秒数たっても出なければ「読み込めませんでした」を出す (5〜60)
+待ち時間: 15
+
+// ---- 確実に見せたい投稿 (省略OK) ----
+// Xにログインしていない人には、最新の投稿の一覧が空になることがあります (Xの不具合)。
+// 確実に見せたい投稿があるときは、下の例のように、投稿のURLを1行ずつ書いてください。
+// 1件でも書くと「最新の投稿」の代わりに、書いた投稿だけが表示されます。
+// https://x.com/eroich1919810/status/1234567890123456789
+"""
+
+_BLOG_CACHE = None
+_BLOG_YES = {"する", "はい", "on", "yes", "true", "1", "オン", "有効", "ON"}
+_BLOG_NO = {"しない", "いいえ", "off", "no", "false", "0", "オフ", "無効", "OFF"}
+
+
+def _blog_cfg() -> dict:
+    """blog.txt を読んで {name, limit, preload, timeout, manual:[...]} にする (ファイルが無ければ作る)"""
+    global _BLOG_CACHE
+    if _BLOG_CACHE is not None:
+        return _BLOG_CACHE
+    if not BLOG_FILE.is_file():
+        BLOG_FILE.write_text(BLOG_DEFAULT, encoding="utf-8")
+        print("blog.txt を新しく作りました (ブログタブの設定はこのファイルを編集します)")
+    text = BLOG_FILE.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    cfg = {"name": "", "limit": 5, "preload": True, "timeout": 15, "manual": [], "warn": []}
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw.strip()
+        if not line or line.startswith("//") or line.startswith("#"):
+            continue
+        m = re.search(r"status(?:es)?/(\d+)", line)          # 投稿のURL
+        if m or re.fullmatch(r"\d{8,}", line):
+            cfg["manual"].append(m.group(1) if m else line)
+            continue
+        kv = re.match(r"^([^:：]+?)\s*[:：]\s*(.*)$", line)
+        if not kv:
+            cfg["warn"].append(f"{n}行目「{line[:20]}」は読めないので無視しました")
+            continue
+        key, val = kv.group(1).strip(), kv.group(2).strip()
+        if key in ("アカウント", "account"):
+            u = re.search(r"(?:x|twitter)\.com/@?([A-Za-z0-9_]+)", val)
+            name = (u.group(1) if u else val).lstrip("@＠").strip()
+            if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", name):
+                sys.exit(f"blog.txt の {n} 行目: アカウント「{val}」が正しくありません。\n"
+                         "  Xのユーザー名 (英数字と _ だけ、15文字まで) か、プロフィールのURLを書いてください。")
+            cfg["name"] = name
+        elif key in ("件数", "limit"):
+            d = re.search(r"\d+", val)
+            if d:
+                cfg["limit"] = max(1, min(20, int(d.group())))
+            else:
+                cfg["warn"].append(f"{n}行目: 件数「{val}」は数字ではないので、{cfg['limit']}件にしました")
+        elif key in ("先読み", "preload"):
+            if val in _BLOG_YES:
+                cfg["preload"] = True
+            elif val in _BLOG_NO:
+                cfg["preload"] = False
+            else:
+                cfg["warn"].append(f"{n}行目: 先読み「{val}」は「する」か「しない」で書いてください (「する」にしました)")
+        elif key in ("待ち時間", "timeout"):
+            d = re.search(r"\d+", val)
+            if d:
+                cfg["timeout"] = max(5, min(60, int(d.group())))
+            else:
+                cfg["warn"].append(f"{n}行目: 待ち時間「{val}」は数字ではないので、{cfg['timeout']}秒にしました")
+        else:
+            cfg["warn"].append(f"{n}行目: 「{key}」という項目は無いので無視しました")
+    if not cfg["name"] and not cfg["manual"]:
+        sys.exit("blog.txt に「アカウント: ユーザー名」を書いてください (または、見せたい投稿のURLを書いてください)。")
+    _BLOG_CACHE = cfg
+    return cfg
+
+
+def report_blog() -> None:
+    c = _blog_cfg()
+    if c["manual"]:
+        what = f"指定した投稿 {len(c['manual'])}件だけ"
+    else:
+        what = f"@{c['name']} の最新{c['limit']}件"
+    print(f"ブログ: {what} / 先読み: {'する' if c['preload'] else 'しない'} ({BLOG_FILE.name} から読み込みました)")
+    for w in c["warn"]:
+        print(f"  ⚠ blog.txt の{w}")
+
 
 BLOG_CSS = """
+.panel.p-blog{display:block;position:fixed;left:-9999px;top:0;width:var(--blog-w,520px);flex:none;overflow:visible;visibility:hidden;pointer-events:none}
+#t-blog:checked ~ main .p-blog{position:static;left:auto;top:auto;width:auto;flex:1;overflow-y:auto;visibility:visible;pointer-events:auto}
 #t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
-#t-blog:checked ~ main .p-blog{display:block}
 .blog-note{color:var(--dim);font-size:.85rem;text-align:center;margin:.2rem 0 1rem}
-.blog-feed{max-width:520px;margin:0 auto;min-height:50vh;-webkit-user-select:auto;user-select:auto}
+.blog-feed{max-width:520px;margin:0 auto;min-height:50vh;overflow-x:hidden;-webkit-user-select:auto;user-select:auto}
+.blog-feed iframe,.blog-feed .twitter-timeline{max-width:100%!important}
 .blog-item{margin:0 0 1rem}
 .blog-sk{border:1px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 .8rem;background:var(--bg-2)}
 .blog-sk i{display:block;height:.8rem;border-radius:6px;margin:.55rem 0;
@@ -2140,64 +2233,80 @@ BLOG_CSS = """
 @media (prefers-reduced-motion:reduce){.blog-sk i{animation:none}}
 """
 
-BLOG_JS = r"""
+BLOG_JS_TEMPLATE = r"""
 (() => {
   const feed = document.getElementById('blog-feed');
   const msg = document.getElementById('blog-msg');
-  if (!feed || !msg) return;
+  const panel = document.querySelector('.panel.p-blog');
+  if (!feed || !msg || !panel) return;
   const cfg = __BLOG_CFG__;
   const OPT = { theme: 'dark', lang: 'ja', dnt: true, conversation: 'none' };
-  let started = false;
+  const WAIT = 'Xから取得中… (初回は数秒かかります)';
+  const SK = '<div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div>';
+  let state = 'idle';                                   // idle → loading → done / failed
   const clearSk = () => { const s = document.getElementById('blog-sk'); if (s) s.remove(); };
+  const done = () => { state = 'done'; clearSk(); msg.style.display = 'none'; };
   const showErr = () => {
+    state = 'failed';
     clearSk();
     msg.style.display = '';
     msg.textContent = '読み込めませんでした (Xの制限・広告ブロック・通信エラーなど)。時間をおいて開き直してください。';
   };
   function render() {
     if (!window.twttr || !twttr.widgets) { showErr(); return; }
-    const ids = cfg.manual.map((u) => {
-      const m = String(u).match(/status\/(\d+)/) || String(u).match(/(\d{8,})\s*$/);
-      return m && m[1];
-    }).filter(Boolean);
-    if (ids.length) {                                   // 保険モード: 指定した投稿だけ
-      msg.style.display = 'none';
-      ids.forEach((id) => {
+    if (cfg.manual.length) {                            // 保険モード: 指定した投稿だけ
+      cfg.manual.forEach((id) => {
         const box = document.createElement('div');
         box.className = 'blog-item';
         feed.appendChild(box);
-        twttr.widgets.createTweet(id, box, OPT).then(clearSk);
+        twttr.widgets.createTweet(id, box, OPT).then((el) => { if (el) done(); });
       });
-      return;
+    } else {                                            // 自動モード: 最新の投稿
+      twttr.widgets.createTimeline(
+        { sourceType: 'profile', screenName: cfg.name },
+        feed,
+        Object.assign({}, OPT, { chrome: 'noheader nofooter noborders transparent', tweetLimit: cfg.limit })
+      ).then((el) => { if (el) done(); else showErr(); }).catch(showErr);
     }
-    twttr.widgets.createTimeline(                       // 自動モード: 最新の投稿
-      { sourceType: 'profile', screenName: cfg.name },
-      feed,
-      Object.assign({}, OPT, { chrome: 'noheader nofooter noborders transparent', tweetLimit: cfg.limit })
-    ).then((el) => { if (el) { clearSk(); msg.style.display = 'none'; } else showErr(); }).catch(showErr);
-    setTimeout(() => { if (!feed.querySelector('iframe')) showErr(); }, cfg.timeout * 1000);
+    setTimeout(() => { if (state === 'loading' && !feed.querySelector('iframe')) showErr(); }, cfg.timeout * 1000);
   }
-  // 初めてタブを開く/触れたときに、はじめてXのスクリプトを取りに行く (一度読んだら残る)
-  const load = () => {
-    if (started) return;
-    started = true;
+  function attempt() {
+    if (state === 'loading' || state === 'done') return;
+    if (state === 'failed') { feed.innerHTML = SK; msg.textContent = WAIT; msg.style.display = ''; }   // 開いたときにやり直す
+    state = 'loading';
+    // 裏で先に描画するときの幅を、いま見えているパネルに合わせる (Xの枠は幅を固定して作られるため)
+    const vis = Array.from(document.querySelectorAll('main .panel')).find((p) => p !== panel && p.offsetWidth > 0);
+    if (vis) panel.style.setProperty('--blog-w', vis.getBoundingClientRect().width + 'px');
+    if (window.twttr && twttr.widgets) { render(); return; }
     const s = document.createElement('script');
     s.async = true; s.charset = 'utf-8';
     s.src = 'https://platform.twitter.com/widgets.js';
     s.onload = render; s.onerror = showErr;
     document.head.appendChild(s);
-  };
+  }
+  // 開く / タブに触れたら、まだなら読み込む (先読みが済んでいれば何もしない)
   const lab = document.querySelector('label[for="t-blog"]');
-  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, load, { passive: true, once: true }));
-  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') load(); });
+  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, attempt, { passive: true, once: true }));
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') attempt(); });
+  // 先読み: サイトに入って少し落ち着いてから、裏で読み込んでおく
+  if (cfg.preload) {
+    const kick = () => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(attempt, { timeout: 3000 }) : attempt()), 1200);
+    const enter = document.getElementById('enter');
+    if (!enter || enter.checked) kick();
+    else enter.addEventListener('change', () => { if (enter.checked) kick(); }, { once: true });
+  }
 })();
-""".replace("__BLOG_CFG__", json.dumps({
-    "name": BLOG_SCREEN_NAME, "limit": BLOG_TWEET_LIMIT,
-    "manual": list(BLOG_MANUAL_TWEETS), "timeout": BLOG_TIMEOUT_SEC,
-}, ensure_ascii=False))
+"""
+
+
+def blog_js() -> str:
+    c = _blog_cfg()
+    cfg = {"name": c["name"], "limit": c["limit"], "manual": c["manual"], "timeout": c["timeout"], "preload": c["preload"]}
+    return BLOG_JS_TEMPLATE.replace("__BLOG_CFG__", json.dumps(cfg, ensure_ascii=False))
 
 
 def blog_html() -> str:
+    _blog_cfg()
     return ('<p class="blog-note" id="blog-msg">Xから取得中… (初回は数秒かかります)</p>'
             '<div class="blog-feed" id="blog-feed"><div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div></div>')
 
@@ -3127,7 +3236,7 @@ def build_page() -> str:
 {dev_tag()}
 <script>{DMD_JS}</script>
 <script>{FUKYOU_JS}</script>
-<script>{BLOG_JS}</script>
+<script>{blog_js()}</script>
 <script>{TABS_JS}</script>
 </body>
 </html>
@@ -3202,3 +3311,4 @@ if __name__ == "__main__":
     report_motion()
     report_site()
     report_fukyou()
+    report_blog()

@@ -48,7 +48,7 @@ BASE = Path(__file__).resolve().parent
 CHILD_ENV = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8", "GIT_TERMINAL_PROMPT": "0"}
 
 # 見張る対象 (index.html は build.py が作る側なので見張らない)
-WATCH = ["build.py", "channels.json", "site_data.json", "home.txt", "fukyou.txt", "dev_password.txt", "env.txt", "pages", "siryou"]
+WATCH = ["build.py", "channels.json", "site_data.json", "home.txt", "fukyou.txt", "blog.txt", "dev_password.txt", "env.txt", "pages", "siryou"]
 
 INTERVAL = 1.0  # 変更を調べる間隔 (秒)
 QUIET = 2.0     # 最後の変更からこの秒数おとなしくなったら反映する
@@ -56,7 +56,7 @@ QUIET = 2.0     # 最後の変更からこの秒数おとなしくなったら�
 REMOTE_EVERY = 30  # GitHub側に新しい変更がないか見に行く間隔 (秒)
 
 # GitHub側から取り込んだファイルのうち、これらが変わったときは index.html を作り直して確かめる
-SOURCE_NAMES = ("build.py", "channels.json", "site_data.json", "home.txt", "fukyou.txt")
+SOURCE_NAMES = ("build.py", "channels.json", "site_data.json", "home.txt", "fukyou.txt", "blog.txt")
 SOURCE_DIRS = ("pages/", "siryou/")
 
 # 公開サイトのURL。空なら git の送り先 (origin) から自動で決める

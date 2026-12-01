@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="7f9309a68a7d">
+<meta name="build-id" content="9d36c9318e50">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -346,10 +346,12 @@ html:not(.loading) .rot{animation:rotfade 9s ease forwards}
 .fk-body{width:100%;max-width:100%}
 @media (prefers-reduced-motion:reduce){.fk-view:not([hidden]){animation:none}.fk-card.has-img::before{transition:none}}
 
+.panel.p-blog{display:block;position:fixed;left:-9999px;top:0;width:var(--blog-w,520px);flex:none;overflow:visible;visibility:hidden;pointer-events:none}
+#t-blog:checked ~ main .p-blog{position:static;left:auto;top:auto;width:auto;flex:1;overflow-y:auto;visibility:visible;pointer-events:auto}
 #t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
-#t-blog:checked ~ main .p-blog{display:block}
 .blog-note{color:var(--dim);font-size:.85rem;text-align:center;margin:.2rem 0 1rem}
-.blog-feed{max-width:520px;margin:0 auto;min-height:50vh;-webkit-user-select:auto;user-select:auto}
+.blog-feed{max-width:520px;margin:0 auto;min-height:50vh;overflow-x:hidden;-webkit-user-select:auto;user-select:auto}
+.blog-feed iframe,.blog-feed .twitter-timeline{max-width:100%!important}
 .blog-item{margin:0 0 1rem}
 .blog-sk{border:1px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 .8rem;background:var(--bg-2)}
 .blog-sk i{display:block;height:.8rem;border-radius:6px;margin:.55rem 0;
@@ -2199,52 +2201,64 @@ main input[type=password]{pointer-events:auto}
 (() => {
   const feed = document.getElementById('blog-feed');
   const msg = document.getElementById('blog-msg');
-  if (!feed || !msg) return;
-  const cfg = {"name": "eroich1919810", "limit": 5, "manual": [], "timeout": 15};
+  const panel = document.querySelector('.panel.p-blog');
+  if (!feed || !msg || !panel) return;
+  const cfg = {"name": "eroich1919810", "limit": 5, "manual": [], "timeout": 15, "preload": true};
   const OPT = { theme: 'dark', lang: 'ja', dnt: true, conversation: 'none' };
-  let started = false;
+  const WAIT = 'Xから取得中… (初回は数秒かかります)';
+  const SK = '<div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div>';
+  let state = 'idle';                                   // idle → loading → done / failed
   const clearSk = () => { const s = document.getElementById('blog-sk'); if (s) s.remove(); };
+  const done = () => { state = 'done'; clearSk(); msg.style.display = 'none'; };
   const showErr = () => {
+    state = 'failed';
     clearSk();
     msg.style.display = '';
     msg.textContent = '読み込めませんでした (Xの制限・広告ブロック・通信エラーなど)。時間をおいて開き直してください。';
   };
   function render() {
     if (!window.twttr || !twttr.widgets) { showErr(); return; }
-    const ids = cfg.manual.map((u) => {
-      const m = String(u).match(/status\/(\d+)/) || String(u).match(/(\d{8,})\s*$/);
-      return m && m[1];
-    }).filter(Boolean);
-    if (ids.length) {                                   // 保険モード: 指定した投稿だけ
-      msg.style.display = 'none';
-      ids.forEach((id) => {
+    if (cfg.manual.length) {                            // 保険モード: 指定した投稿だけ
+      cfg.manual.forEach((id) => {
         const box = document.createElement('div');
         box.className = 'blog-item';
         feed.appendChild(box);
-        twttr.widgets.createTweet(id, box, OPT).then(clearSk);
+        twttr.widgets.createTweet(id, box, OPT).then((el) => { if (el) done(); });
       });
-      return;
+    } else {                                            // 自動モード: 最新の投稿
+      twttr.widgets.createTimeline(
+        { sourceType: 'profile', screenName: cfg.name },
+        feed,
+        Object.assign({}, OPT, { chrome: 'noheader nofooter noborders transparent', tweetLimit: cfg.limit })
+      ).then((el) => { if (el) done(); else showErr(); }).catch(showErr);
     }
-    twttr.widgets.createTimeline(                       // 自動モード: 最新の投稿
-      { sourceType: 'profile', screenName: cfg.name },
-      feed,
-      Object.assign({}, OPT, { chrome: 'noheader nofooter noborders transparent', tweetLimit: cfg.limit })
-    ).then((el) => { if (el) { clearSk(); msg.style.display = 'none'; } else showErr(); }).catch(showErr);
-    setTimeout(() => { if (!feed.querySelector('iframe')) showErr(); }, cfg.timeout * 1000);
+    setTimeout(() => { if (state === 'loading' && !feed.querySelector('iframe')) showErr(); }, cfg.timeout * 1000);
   }
-  // 初めてタブを開く/触れたときに、はじめてXのスクリプトを取りに行く (一度読んだら残る)
-  const load = () => {
-    if (started) return;
-    started = true;
+  function attempt() {
+    if (state === 'loading' || state === 'done') return;
+    if (state === 'failed') { feed.innerHTML = SK; msg.textContent = WAIT; msg.style.display = ''; }   // 開いたときにやり直す
+    state = 'loading';
+    // 裏で先に描画するときの幅を、いま見えているパネルに合わせる (Xの枠は幅を固定して作られるため)
+    const vis = Array.from(document.querySelectorAll('main .panel')).find((p) => p !== panel && p.offsetWidth > 0);
+    if (vis) panel.style.setProperty('--blog-w', vis.getBoundingClientRect().width + 'px');
+    if (window.twttr && twttr.widgets) { render(); return; }
     const s = document.createElement('script');
     s.async = true; s.charset = 'utf-8';
     s.src = 'https://platform.twitter.com/widgets.js';
     s.onload = render; s.onerror = showErr;
     document.head.appendChild(s);
-  };
+  }
+  // 開く / タブに触れたら、まだなら読み込む (先読みが済んでいれば何もしない)
   const lab = document.querySelector('label[for="t-blog"]');
-  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, load, { passive: true, once: true }));
-  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') load(); });
+  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, attempt, { passive: true, once: true }));
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') attempt(); });
+  // 先読み: サイトに入って少し落ち着いてから、裏で読み込んでおく
+  if (cfg.preload) {
+    const kick = () => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(attempt, { timeout: 3000 }) : attempt()), 1200);
+    const enter = document.getElementById('enter');
+    if (!enter || enter.checked) kick();
+    else enter.addEventListener('change', () => { if (enter.checked) kick(); }, { once: true });
+  }
 })();
 </script>
 <script>
