@@ -28,6 +28,7 @@ from urllib.parse import quote
 
 BASE = Path(__file__).resolve().parent
 PAGES_DIR = BASE / "pages"
+BLOG_DIR = BASE / "blog"   # ブログタブの中身 (blog/index.html)
 CHANNELS_FILE = BASE / "channels.json"
 OUTPUT = BASE / "index.html"
 VERSION_FILE = BASE / "version.json"
@@ -2112,6 +2113,35 @@ TABS_JS = r"""
 })();
 """
 
+# ---------- ブログタブ: blog/index.html を枠の中に表示する (開いたときだけ読み込む = 軽い) ----------
+BLOG_CSS = """
+#t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
+#t-blog:checked ~ main .p-blog{display:flex;flex-direction:column;overflow:hidden}
+.blog-wrap{flex:1;min-height:360px;display:flex}
+.p-blog iframe{flex:1;width:100%;min-height:0;border:1px solid var(--line);border-radius:14px;background:#0a0e2a;pointer-events:auto}
+"""
+
+BLOG_JS = r"""
+(() => {
+  const f = document.querySelector('.p-blog iframe');
+  if (!f) return;
+  let started = false;
+  // 初めてタブを開いたときに読み込む。一度読んだら残す (2回目以降は一瞬で出る)
+  const load = () => { if (started) return; started = true; f.src = f.dataset.src; };
+  // タブに触れた/カーソルを乗せた時点で先に読み始める (クリックまでの時間が無駄にならない)
+  const lab = document.querySelector('label[for="t-blog"]');
+  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, load, { passive: true, once: true }));
+  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') load(); });
+})();
+"""
+
+
+def blog_html() -> str:
+    if not (BLOG_DIR / "index.html").is_file():
+        return '<p class="empty">blog フォルダに index.html を置くと、ここに表示されます。</p>'
+    return '<div class="blog-wrap"><iframe title="ブログ" data-src="blog/index.html"></iframe></div>'
+
+
 FUKYOU_CSS = """
 #t-fukyou:checked ~ main label[for=t-fukyou]{color:var(--ink);border-bottom-color:var(--glow)}
 #t-fukyou:checked ~ main .p-fukyou{display:block}
@@ -2986,7 +3016,7 @@ def build_page() -> str:
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{t}</title>
 <meta name="build-id" content="__BUILD_ID__">
-<style>{CSS}{extra_css}{MOBILE_CSS}{btn_css()}{VISITS_CSS}{DMD_CSS}{FUKYOU_CSS}{TABS_CSS}{DEV_CSS}</style>
+<style>{CSS}{extra_css}{MOBILE_CSS}{btn_css()}{VISITS_CSS}{DMD_CSS}{FUKYOU_CSS}{BLOG_CSS}{TABS_CSS}{DEV_CSS}</style>
 {sound_boot}{loading_boot}</head>
 <body style="--cols:{COLS};--rows:{ROWS}">
 <input type="checkbox" id="enter" class="sr" aria-label="サイトに入る">
@@ -2994,6 +3024,7 @@ def build_page() -> str:
 <input type="radio" name="tab" id="t-pages" class="sr">
 <input type="radio" name="tab" id="t-channels" class="sr">
 <input type="radio" name="tab" id="t-fukyou" class="sr">
+<input type="radio" name="tab" id="t-blog" class="sr">
 {sound_radio}
 <input type="radio" name="tab" id="t-dev" class="sr">
 
@@ -3012,6 +3043,7 @@ def build_page() -> str:
     <label for="t-pages">お遊びコーナー</label>
     <label for="t-channels">チャンネル</label>
     <label for="t-fukyou">布教部屋</label>
+    <label for="t-blog">ブログ</label>
     {sound_label}
     <!-- 新しいタブを増やすときは、この「開発者機能」より上に足す (開発者機能はいつもいちばん右) -->
     <label for="t-dev" class="t-dev">開発者機能</label>
@@ -3026,6 +3058,7 @@ def build_page() -> str:
     <iframe title="お遊びコーナー"></iframe></div></section>
   <section class="panel p-channels"><ul class="list">{channels_html()}</ul></section>
   <section class="panel p-fukyou">{fukyou_html()}</section>
+  <section class="panel p-blog">{blog_html()}</section>
   {sound_panel}
   {dev_panel_html()}
 </main>
@@ -3034,6 +3067,7 @@ def build_page() -> str:
 {dev_tag()}
 <script>{DMD_JS}</script>
 <script>{FUKYOU_JS}</script>
+<script>{BLOG_JS}</script>
 <script>{TABS_JS}</script>
 </body>
 </html>
@@ -3065,7 +3099,7 @@ def compute_build_id(page_html: str) -> str:
     """ページの中身・pages・siryou の全ファイルから、この版の識別子を作る。
     中身が同じなら何度ビルドしても同じ値になる (無駄なコミットが増えない)。"""
     h = hashlib.sha256(page_html.encode("utf-8"))
-    for d in (PAGES_DIR, SIRYOU_DIR):
+    for d in (PAGES_DIR, SIRYOU_DIR, BLOG_DIR):
         if not d.is_dir():
             continue
         for f in sorted(d.rglob("*")):
