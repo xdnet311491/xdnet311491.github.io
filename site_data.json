@@ -11,6 +11,7 @@
     ["8. shigure", "wallpaper8.mp4", ""],
     ["9. miyako", "wallpaper9.mp4", ""],
     ["10. azusa", "wallpaper10.mp4", ""]
+    
   ],
   "main_songs": [
     ["1. Unwelcome School(8bit remix)", "sound.mp3", "最初に流れる曲"],
@@ -32,14 +33,16 @@
     ["10. ﾕｳｶの絆ダイアローグ", "op10.mp3", ""],
     ["11. 彩りキャンバス", "op11.mp3", ""],
     ["12. ほくりくトリップ", "op12.mp3", ""],
-    ["13. 黄昏期の風景", "op13.mp3", ""]
+    ["13. 黄昏期の風景", "op13.mp3", ""],
+    ["14. フェイクマリッジ", "op14.mp3", ""]
   ],
   "op_motions": {
     "op4.mp3": "motion4.mp4",
     "op10.mp3": "motion10.mp4",
     "op11.mp3": "motion11.mp4",
     "op2.mp3": "motion2.mp4",
-    "op12.mp3": "motion12.mp4"
+    "op12.mp3": "motion12.mp4",
+    "op14.mp3": "motion14.mp4"
   },
   "visitor_counter": {
       "enabled": true,
