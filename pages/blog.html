@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ブログ</title>
+<style>
+  :root { --bg:#0a0e2a; --ink:#eef0ff; --dim:#9aa3d6; --line:#2b3470; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--ink);
+    font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif; line-height:1.7; }
+  body { padding: 1rem; }
+  #feed { max-width: 520px; margin: 0 auto; }
+  .note { color: var(--dim); font-size: .9rem; text-align: center; margin: 1rem 0; }
+  .item { margin: 0 0 1rem; }
+</style>
+</head>
+<body>
+<div id="feed"><p class="note" id="msg">読み込み中…</p></div>
+
+<script>
+/* ============================================================
+   設定 (ここだけ書き換えればOK)
+   ============================================================ */
+// 表示するアカウント (@なし)
+const SCREEN_NAME = 'eroich1919810';
+
+// ★保険: ここに投稿のURL(またはID)を入れると、タイムラインの代わりに
+//   「その投稿だけ」を表示します。Xにログインしていない人にも確実に表示されます。
+//   空のままなら、アカウントの最新投稿が自動で出ます。
+//   例: ['https://x.com/eroich1919810/status/1234567890123456789']
+const MANUAL_TWEETS = [];
+
+// タイムラインが出なかったとき、何秒で「読み込めませんでした」を出すか
+const TIMEOUT_SEC = 10;
+/* ============================================================ */
+
+const feed = document.getElementById('feed');
+const msg  = document.getElementById('msg');
+const OPT  = { theme: 'dark', lang: 'ja', dnt: true, conversation: 'none' };
+
+function showError() {
+  msg.style.display = '';
+  msg.textContent = '読み込めませんでした (Xの制限・広告ブロック・通信エラーなど)。時間をおいて開き直してください。';
+}
+
+function start() {
+  if (!window.twttr || !twttr.widgets) { showError(); return; }
+
+  // 保険モード: 指定した投稿だけを1件ずつ埋め込む
+  const ids = MANUAL_TWEETS.map(u => (String(u).match(/(\d{8,})\s*$|status\/(\d+)/) || [])).map(m => m[2] || m[1]).filter(Boolean);
+  if (ids.length) {
+    msg.style.display = 'none';
+    ids.forEach(id => {
+      const box = document.createElement('div');
+      box.className = 'item';
+      feed.appendChild(box);
+      twttr.widgets.createTweet(id, box, OPT);
+    });
+    return;
+  }
+
+  // 自動モード: アカウントの最新投稿
+  twttr.widgets.createTimeline(
+    { sourceType: 'profile', screenName: SCREEN_NAME },
+    feed,
+    Object.assign({}, OPT, {
+      chrome: 'noheader nofooter noborders transparent',
+      height: Math.max(400, window.innerHeight - 32),
+    })
+  ).then(function (el) {
+    if (el) msg.style.display = 'none'; else showError();
+  }).catch(showError);
+
+  // 何も描画されなかったときの保険
+  setTimeout(function () { if (!feed.querySelector('iframe')) showError(); }, TIMEOUT_SEC * 1000);
+}
+</script>
+<script async src="https://platform.twitter.com/widgets.js" charset="utf-8"
+        onload="start()" onerror="showError()"></script>
+</body>
+</html>
