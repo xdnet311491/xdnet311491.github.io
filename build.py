@@ -28,7 +28,6 @@ from urllib.parse import quote
 
 BASE = Path(__file__).resolve().parent
 PAGES_DIR = BASE / "pages"
-BLOG_DIR = BASE / "blog"   # ブログタブの中身 (blog/index.html)
 CHANNELS_FILE = BASE / "channels.json"
 OUTPUT = BASE / "index.html"
 VERSION_FILE = BASE / "version.json"
@@ -2113,33 +2112,94 @@ TABS_JS = r"""
 })();
 """
 
-# ---------- ブログタブ: blog/index.html を枠の中に表示する (開いたときだけ読み込む = 軽い) ----------
+# ============================================================
+#  ブログタブ (Xの自分の投稿を、そのまま表示する)
+#  ・APIキーは不要。Xの公式の埋め込みを使う。画像・動画・音声もXのサーバーから直接読むので、こちらの容量は使わない。
+#  ・ブログタブを開く (またはタブに触れる) まで、Xへの通信は一切しない。サイトの最初の表示は遅くならない。
+#  ・ここの設定だけ書き換えれば、あとは python build.py で反映される。
+# ============================================================
+BLOG_SCREEN_NAME = "eroich1919810"   # 表示するアカウント (@なし)
+BLOG_TWEET_LIMIT = 5                 # 最新の何件を出すか (1〜20。少ないほど速い)
+# ★保険: Xにログインしていない人には、タイムラインが空になることがある (Xの不具合)。
+#   確実に見せたい投稿があるときは、URLをここに入れる。入れると、タイムラインの代わりにその投稿だけを出す。
+#   例: BLOG_MANUAL_TWEETS = ["https://x.com/eroich1919810/status/1234567890123456789"]
+BLOG_MANUAL_TWEETS: list = []
+BLOG_TIMEOUT_SEC = 15                # この秒数たっても出なければ「読み込めませんでした」を出す
+
 BLOG_CSS = """
 #t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
-#t-blog:checked ~ main .p-blog{display:flex;flex-direction:column;overflow:hidden}
-.blog-wrap{flex:1;min-height:360px;display:flex}
-.p-blog iframe{flex:1;width:100%;min-height:0;border:1px solid var(--line);border-radius:14px;background:#0a0e2a;pointer-events:auto}
+#t-blog:checked ~ main .p-blog{display:block}
+.blog-note{color:var(--dim);font-size:.85rem;text-align:center;margin:.2rem 0 1rem}
+.blog-feed{max-width:520px;margin:0 auto;min-height:50vh;-webkit-user-select:auto;user-select:auto}
+.blog-item{margin:0 0 1rem}
+.blog-sk{border:1px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 .8rem;background:var(--bg-2)}
+.blog-sk i{display:block;height:.8rem;border-radius:6px;margin:.55rem 0;
+  background:linear-gradient(90deg,#1b2358 25%,#2b3470 37%,#1b2358 63%);background-size:400% 100%;animation:blog-sh 1.4s ease infinite}
+.blog-sk i:nth-child(1){width:38%}.blog-sk i:nth-child(2){width:92%}.blog-sk i:nth-child(3){width:70%}
+@keyframes blog-sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
+@media (prefers-reduced-motion:reduce){.blog-sk i{animation:none}}
 """
 
 BLOG_JS = r"""
 (() => {
-  const f = document.querySelector('.p-blog iframe');
-  if (!f) return;
+  const feed = document.getElementById('blog-feed');
+  const msg = document.getElementById('blog-msg');
+  if (!feed || !msg) return;
+  const cfg = __BLOG_CFG__;
+  const OPT = { theme: 'dark', lang: 'ja', dnt: true, conversation: 'none' };
   let started = false;
-  // 初めてタブを開いたときに読み込む。一度読んだら残す (2回目以降は一瞬で出る)
-  const load = () => { if (started) return; started = true; f.src = f.dataset.src; };
-  // タブに触れた/カーソルを乗せた時点で先に読み始める (クリックまでの時間が無駄にならない)
+  const clearSk = () => { const s = document.getElementById('blog-sk'); if (s) s.remove(); };
+  const showErr = () => {
+    clearSk();
+    msg.style.display = '';
+    msg.textContent = '読み込めませんでした (Xの制限・広告ブロック・通信エラーなど)。時間をおいて開き直してください。';
+  };
+  function render() {
+    if (!window.twttr || !twttr.widgets) { showErr(); return; }
+    const ids = cfg.manual.map((u) => {
+      const m = String(u).match(/status\/(\d+)/) || String(u).match(/(\d{8,})\s*$/);
+      return m && m[1];
+    }).filter(Boolean);
+    if (ids.length) {                                   // 保険モード: 指定した投稿だけ
+      msg.style.display = 'none';
+      ids.forEach((id) => {
+        const box = document.createElement('div');
+        box.className = 'blog-item';
+        feed.appendChild(box);
+        twttr.widgets.createTweet(id, box, OPT).then(clearSk);
+      });
+      return;
+    }
+    twttr.widgets.createTimeline(                       // 自動モード: 最新の投稿
+      { sourceType: 'profile', screenName: cfg.name },
+      feed,
+      Object.assign({}, OPT, { chrome: 'noheader nofooter noborders transparent', tweetLimit: cfg.limit })
+    ).then((el) => { if (el) { clearSk(); msg.style.display = 'none'; } else showErr(); }).catch(showErr);
+    setTimeout(() => { if (!feed.querySelector('iframe')) showErr(); }, cfg.timeout * 1000);
+  }
+  // 初めてタブを開く/触れたときに、はじめてXのスクリプトを取りに行く (一度読んだら残る)
+  const load = () => {
+    if (started) return;
+    started = true;
+    const s = document.createElement('script');
+    s.async = true; s.charset = 'utf-8';
+    s.src = 'https://platform.twitter.com/widgets.js';
+    s.onload = render; s.onerror = showErr;
+    document.head.appendChild(s);
+  };
   const lab = document.querySelector('label[for="t-blog"]');
   if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, load, { passive: true, once: true }));
   document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') load(); });
 })();
-"""
+""".replace("__BLOG_CFG__", json.dumps({
+    "name": BLOG_SCREEN_NAME, "limit": BLOG_TWEET_LIMIT,
+    "manual": list(BLOG_MANUAL_TWEETS), "timeout": BLOG_TIMEOUT_SEC,
+}, ensure_ascii=False))
 
 
 def blog_html() -> str:
-    if not (BLOG_DIR / "index.html").is_file():
-        return '<p class="empty">blog フォルダに index.html を置くと、ここに表示されます。</p>'
-    return '<div class="blog-wrap"><iframe title="ブログ" data-src="blog/index.html"></iframe></div>'
+    return ('<p class="blog-note" id="blog-msg">Xから取得中… (初回は数秒かかります)</p>'
+            '<div class="blog-feed" id="blog-feed"><div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div></div>')
 
 
 FUKYOU_CSS = """
@@ -3099,7 +3159,7 @@ def compute_build_id(page_html: str) -> str:
     """ページの中身・pages・siryou の全ファイルから、この版の識別子を作る。
     中身が同じなら何度ビルドしても同じ値になる (無駄なコミットが増えない)。"""
     h = hashlib.sha256(page_html.encode("utf-8"))
-    for d in (PAGES_DIR, SIRYOU_DIR, BLOG_DIR):
+    for d in (PAGES_DIR, SIRYOU_DIR):
         if not d.is_dir():
             continue
         for f in sorted(d.rglob("*")):
