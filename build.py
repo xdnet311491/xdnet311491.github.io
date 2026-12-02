@@ -12,7 +12,8 @@
   make_op.py      ... siryou/logo.png から siryou/op.mp4 (入場アニメ) を作る。必要なときだけ実行
   index.html      ← build.py が自動で作る(手で編集しない)
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
-  closed.json     ← 以前のボタンが作ったもの。リポジトリに残っていて中が {"closed": true} だと閉鎖扱いになるので、不要なら消す
+  closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンが GitHub 上に作る。中が {"closed": true} だと閉鎖扱い ({"closed": false} か無いと公開)
+                    ※ ボタンはGitHubに直接書き込むので、次に push する前に git pull しておく (watch.py 任せなら、エラーが出たときだけ git pull)
 
 使い方:
   python build.py
@@ -3146,7 +3147,7 @@ DEV_JS = r"""
   const msg = document.getElementById('dev-msg'), msg2 = document.getElementById('dev-msg2');
   if (!cfg || !pw || !go) return;   // 未設定のときは、ずっとロックのまま
   const SKEY = 'osaito-dev-ok';
-  const open = (on) => { lock.hidden = on; body.hidden = !on; };
+  const open = (on) => { lock.hidden = on; body.hidden = !on; if (on && window.__devOpened) window.__devOpened(); };
 
   // このタブを開いている間だけ、開いたままにする (パスワードを変えたら、またロックされる)
   try { if (sessionStorage.getItem(SKEY) === cfg.hash) open(true); } catch (e) { /* 保存できない環境 */ }
@@ -3444,6 +3445,98 @@ DEV_JS = r"""
   }
   on('dev-repos', runRepos);
 
+  // ---------- サイトの閉鎖 / 開放 (GitHub上の closed.json を書き換える) ----------
+  // GitHub の「個人用アクセストークン」(このリポジトリだけ・Contents の書き込みだけ) をこの端末に保存して使う。
+  // 書き込み先は closed.json だけ。入場画面は、この closed.json か version.json の closed を見て「現在閉鎖中です」を出す。
+  const GHK = 'osaito-dev-ghtoken';
+  const clState = document.getElementById('dev-close-state'), clBtn = document.getElementById('dev-close-toggle');
+  const clMsg = document.getElementById('dev-close-msg'), clTok = document.getElementById('dev-gh-token');
+  const clTokOk = document.getElementById('dev-gh-state');
+  const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
+  let clBusy = false, clNow = null, clBuild = false;
+
+  function mainRepo() {
+    const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+    if (m) {
+      const seg = location.pathname.split('/').filter(Boolean)[0];
+      return seg && seg.indexOf('.') === -1 ? m[1] + '/' + seg : m[1] + '/' + m[1] + '.github.io';
+    }
+    const r = ((info && info.repos) || []).find((x) => x.role === 'main');
+    return r ? r.full : '';
+  }
+  async function readJson(url) {
+    const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.json();
+  }
+  function paintClose() {
+    if (clTokOk) clTokOk.textContent = getTok() ? '保存済み' : '未設定';
+    if (!clState || !clBtn) return;
+    if (clNow === null) { clState.textContent = '状態を確認できませんでした'; clBtn.textContent = '再確認'; return; }
+    if (clBuild) {
+      clState.textContent = '閉鎖中 (build.py の SITE_CLOSED が True です。ボタンでは開放できません)';
+      clBtn.textContent = '再確認'; return;
+    }
+    clState.textContent = clNow ? '閉鎖中' : '公開中';
+    clBtn.textContent = clNow ? 'サイトを開放する' : 'サイトを閉鎖する';
+  }
+  async function refreshClose() {
+    try {
+      const a = await readJson('version.json'), b = await readJson('closed.json');
+      clBuild = !!(a && a.closed);
+      clNow = !!(b && b.closed);
+    } catch (e) { clNow = null; }
+    paintClose();
+  }
+  window.__devOpened = refreshClose;
+  if (!body.hidden) refreshClose();
+
+  async function putClosed(want) {
+    const tok = getTok();
+    if (!tok) throw new Error('先に下の「GitHubトークン」を保存してください。');
+    const repo = mainRepo();
+    if (!repo) throw new Error('書き込み先のリポジトリがわかりません (build.py の DEV_REPO_MAIN に \"ユーザー名/リポジトリ名\" を書いてください)。');
+    const url = 'https://api.github.com/repos/' + repo + '/contents/closed.json';
+    const hd = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok, 'X-GitHub-Api-Version': '2022-11-28' };
+    let sha;
+    const g = await fetch(url, { headers: hd, cache: 'no-store' });
+    if (g.status === 200) sha = (await g.json()).sha;
+    else if (g.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
+    else if (g.status !== 404) throw new Error('GitHubから取れませんでした (' + g.status + ')');
+    const body = { message: want ? 'site: close' : 'site: open', content: btoa(JSON.stringify({ closed: want }) + '\n') };
+    if (sha) body.sha = sha;
+    const r = await fetch(url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
+    if (r.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
+    if (r.status === 403 || r.status === 404) throw new Error('書き込めませんでした。トークンが ' + repo + ' の「Contents: Read and write」になっているか確認してください。');
+    if (r.status === 409 || r.status === 422) throw new Error('ほかの更新とぶつかりました。もう一度押してください。');
+    if (!r.ok) throw new Error('書き込めませんでした (' + r.status + ')');
+  }
+  on('dev-close-toggle', async () => {
+    if (clBusy) return;
+    if (clNow === null || clBuild) { if (clMsg) clMsg.textContent = ''; await refreshClose(); return; }
+    const want = !clNow;
+    if (!window.confirm(want ? 'サイトを閉鎖します。入場画面に「現在閉鎖中です」と出て、一般の方は入れなくなります。よろしいですか?'
+                             : 'サイトを開放します。一般の方が入れるようになります。よろしいですか?')) return;
+    clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
+    try {
+      await putClosed(want);
+      clNow = want; paintClose();
+      if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
+    } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
+    clBusy = false; clBtn.disabled = false;
+  });
+  on('dev-gh-save', () => {
+    const v = clTok ? clTok.value.trim() : '';
+    if (!v) { if (clMsg) clMsg.textContent = 'トークンを貼り付けてください。'; return; }
+    try { localStorage.setItem(GHK, v); } catch (e) { if (clMsg) clMsg.textContent = 'この環境では保存できません。'; return; }
+    clTok.value = ''; if (clMsg) clMsg.textContent = 'トークンを保存しました。'; paintClose();
+  });
+  on('dev-gh-clear', () => {
+    try { localStorage.removeItem(GHK); } catch (e) { /* ok */ }
+    if (clMsg) clMsg.textContent = 'トークンを消しました。'; paintClose();
+  });
+
   on('dev-reset', () => {
     if (!window.confirm('この端末に保存した設定 (曲・壁紙・透明度・音量など) をすべて消します。よろしいですか?')) return;
     try {
@@ -3474,6 +3567,17 @@ def dev_panel_html() -> str:
         '<div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span>'
         '<button type="button" class="tgl" id="dev-repos">調べる</button></div>'
         '<div id="dev-repo-out"></div>'
+        '<div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span>'
+        '<button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div>'
+        '<details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary>'
+        '<p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。'
+        'Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。'
+        '貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p>'
+        '<div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" '
+        'autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_...">'
+        '<button type="button" class="tgl" id="dev-gh-save">保存</button>'
+        '<button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details>'
+        '<p class="s-msg" id="dev-close-msg" role="status"></p>'
         '<div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span>'
         '<button type="button" class="tgl" id="dev-recount">解除</button></div>'
         '<div class="sw"><span class="sw-t">保存した設定をすべて消す</span>'
