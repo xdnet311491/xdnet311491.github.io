@@ -22,6 +22,14 @@ VSCodeで build.py / channels.json / pages/ の中身を保存すると、
   python watch.py          ... 見張りを始める。止めるときは Ctrl+C
   python watch.py --now    ... 起動直後に、変更がなくても1回 index.html を作り直して反映してから見張る
 
+siryou は、GitHub (このサイトのリポジトリ) ではなく、別のリポジトリ「osaito-」に自動で置く:
+  ・siryou フォルダ (エクスプローラーの構成はそのまま) に、画像・音楽・動画を入れる/差し替えると、
+    このフォルダの中の .siryou_repo/ (osaito- の写し) にコピーして、osaito- に自動で push する
+  ・osaito- の GitHub Pages で公開されたのを確認できたら、サイトのHTMLは siryou をそちらから読むようになる
+    (その印が siryou_url.txt。自動で作られる)
+  ・最初の1回は、いままで GitHub のサイト側に入っていた siryou を、サイト側の管理から外す (手元のファイルは消えない)
+  ・osaito- は先に GitHub で作って、Settings → Pages で  Branch: main / (root)  にして Save しておく
+
 事前準備 (最初の1回だけ):
   - このフォルダがGitリポジトリで、GitHubに push できる状態にしておく
     git init / git remote add origin ... / git push -u origin main
@@ -37,6 +45,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -65,8 +74,23 @@ SITE_URL = ""
 LIVE_EVERY = 5      # 公開サイトを見に行く間隔 (秒)
 LIVE_TIMEOUT = 600  # この秒数まで待っても更新されなければあきらめる
 
+# ---------- siryou を別リポジトリ (osaito-) に自動で送る設定 ----------
+SIRYOU_SYNC = True                  # False にすると、この機能を使わない (siryou は今まで通りサイト側のリポジトリに入る)
+SIRYOU_REPO_NAME = "osaito-"        # 送り先のリポジトリ名 (サイトと同じアカウントの中)
+SIRYOU_REPO_URL = ""                # 空なら origin のアカウントから自動 (https://github.com/アカウント/osaito-.git)
+SIRYOU_PAGES_URL = ""               # 空なら https://アカウント.github.io/osaito-/siryou
+SIRYOU_SUBDIR = "siryou"            # osaito- の中の置き場所 (手元と同じ siryou フォルダ)
+SIRYOU_CLONE = BASE / ".siryou_repo"  # osaito- の写しを置く場所 (自動で作られる。GitHub には上がらない)
+SIRYOU_MIRROR_DELETE = False        # True にすると、手元の siryou から消したファイルを osaito- からも消す (消す操作は取り消せないので、標準は False)
+SIRYOU_MAX_BYTES = 95 * 1024 * 1024  # GitHub は 1ファイル100MBまで。これを超えるファイルは送れないので飛ばして知らせる
+SIRYOU_SKIP_SUFFIX = (".tmp", ".part", ".crdownload", ".download")  # ダウンロード途中のファイルは送らない
+SIRYOU_PAGES_LIMIT = 900 * 1024 * 1024  # GitHub Pages は全体で1GBまで。これに近づいたら知らせる
+
 _latest_build = None  # いま反映を待っている版 (新しいpushが始まったら古い待ちは終わる)
 _offline = False      # GitHubに接続できない状態か (メッセージを何度も出さないための印)
+_siryou_pending = False  # osaito- への送信がまだ終わっていない印 (つながったらやり直す)
+_siryou_warned = set()   # 同じ警告を何度も出さないための印
+_pages_wait_failed = False  # osaito- の公開待ちで時間切れになった印 (次からは長く待たない)
 
 
 def snapshot() -> dict:
@@ -250,9 +274,304 @@ def pull_remote(branch: str):
     return [x for x in d.stdout.splitlines() if x]
 
 
+# ---------- siryou → osaito- (別リポジトリ) ----------
+def github_user():
+    url = run(["git", "remote", "get-url", "origin"]).stdout.strip()
+    m = re.search(r"github\.com[:/]([^/]+)/", url)
+    return m.group(1) if m else None
+
+
+def siryou_repo_url() -> str:
+    if SIRYOU_REPO_URL:
+        return SIRYOU_REPO_URL
+    user = github_user()
+    return f"https://github.com/{user}/{SIRYOU_REPO_NAME}.git" if user else ""
+
+
+def siryou_pages_url() -> str:
+    if SIRYOU_PAGES_URL:
+        return SIRYOU_PAGES_URL.rstrip("/")
+    user = github_user()
+    return f"https://{user}.github.io/{SIRYOU_REPO_NAME}/{SIRYOU_SUBDIR}" if user else ""
+
+
+def sg(args, timeout=None):
+    """osaito- の写し (.siryou_repo) の中で git を動かす"""
+    return run(["git", "-C", str(SIRYOU_CLONE)] + args, timeout=timeout)
+
+
+def warn_once(key: str, msg: str) -> None:
+    if key not in _siryou_warned:
+        _siryou_warned.add(key)
+        log(msg)
+
+
+def ensure_gitignore(lines) -> bool:
+    """.gitignore に無い行を足す。足したら True (CRLF/LFは今のファイルに合わせる)"""
+    p = BASE / ".gitignore"
+    try:
+        raw = p.read_bytes().decode("utf-8-sig")
+    except OSError:
+        raw = ""
+    eol = "\r\n" if "\r\n" in raw or not raw else "\n"
+    have = {x.strip() for x in raw.splitlines()}
+    add = [x for x in lines if x not in have]
+    if not add:
+        return False
+    if raw and not raw.endswith(("\n", "\r")):
+        raw += eol
+    p.write_bytes((raw + eol.join(add) + eol).encode("utf-8"))
+    return True
+
+
+def ensure_siryou_clone() -> bool:
+    """osaito- の写しを用意する (最初の1回だけ clone)。使える状態なら True"""
+    ensure_gitignore([".siryou_repo/"])   # サイト側のGitが、写しの中身を拾ってしまわないように先に入れる
+    if (SIRYOU_CLONE / ".git").exists():
+        return True
+    url = siryou_repo_url()
+    if not url:
+        warn_once("nourl", "osaito- の場所を決められません (git の送り先 origin が GitHub ではないようです)。watch.py の SIRYOU_REPO_URL に書いてください。")
+        return False
+    if SIRYOU_CLONE.exists() and any(SIRYOU_CLONE.iterdir()):
+        warn_once("notempty", f"{SIRYOU_CLONE.name} フォルダが空ではないのに Git になっていません。中身を確認して、不要なら削除してください。")
+        return False
+    log(f"osaito- をこのフォルダの中 ({SIRYOU_CLONE.name}/) に取り込みます (最初の1回だけ)...")
+    r = run(["git", "clone", url, str(SIRYOU_CLONE)], timeout=1800)
+    if r.returncode != 0:
+        log(f"osaito- を取り込めませんでした。GitHubに「{SIRYOU_REPO_NAME}」リポジトリがあるか、名前が合っているか確認してください:")
+        print(out(r))
+        return False
+    sg(["config", "core.autocrlf", "false"])
+    sg(["config", "core.quotepath", "false"])
+    return True
+
+
+def siryou_branch() -> str:
+    """osaito- 側のブランチ名。まだ空のリポジトリなら main を作る"""
+    b = sg(["rev-parse", "--abbrev-ref", "HEAD"]).stdout.strip()
+    if sg(["rev-parse", "--verify", "-q", "HEAD"]).returncode != 0:   # まだ1件も記録がない
+        sg(["checkout", "-B", "main"])
+        return "main"
+    return b if b and b != "HEAD" else "main"
+
+
+def mirror_siryou():
+    """手元の siryou → 写し (.siryou_repo/siryou) にコピー。(新しく入れたファイル, 差し替えたファイル) を返す"""
+    src_root = BASE / "siryou"
+    dst_root = SIRYOU_CLONE / SIRYOU_SUBDIR
+    added, updated, seen, total = [], [], set(), 0
+    for f in sorted(src_root.rglob("*")):
+        if not f.is_file():
+            continue
+        rel = f.relative_to(src_root)
+        if any(part.startswith(".") for part in rel.parts) or f.suffix.lower() in SIRYOU_SKIP_SUFFIX:
+            continue
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        if st.st_size > SIRYOU_MAX_BYTES:
+            warn_once(f"big:{rel}", f"⚠ {rel} は {st.st_size / 1048576:.0f}MB あり、GitHub の1ファイル100MBの上限を超えるので送れません。python shrink.py で軽くしてください。")
+            continue
+        seen.add(rel.as_posix())
+        total += st.st_size
+        d = dst_root / rel
+        if d.is_file():
+            ds = d.stat()
+            if ds.st_size == st.st_size and abs(ds.st_mtime - st.st_mtime) < 2:
+                continue   # 同じ (大きさも更新時刻も同じ) なら、コピーしない
+            kind = updated
+        else:
+            kind = added
+        try:
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, d)
+        except OSError as e:
+            log(f"⚠ {rel} をコピーできませんでした (使用中かもしれません)。次の保存のときにやり直します: {e}")
+            continue
+        kind.append(rel.as_posix())
+    if SIRYOU_MIRROR_DELETE and dst_root.is_dir():
+        for d in sorted(dst_root.rglob("*")):
+            if d.is_file() and d.relative_to(dst_root).as_posix() not in seen:
+                try:
+                    d.unlink()
+                    log(f"手元から無くなったので osaito- からも消します: {d.relative_to(dst_root).as_posix()}")
+                except OSError:
+                    pass
+    if total > SIRYOU_PAGES_LIMIT:
+        warn_once("pages-limit", f"⚠ siryou の合計が {total / 1048576:.0f}MB です。GitHub Pages は全体で1GBまでなので、そろそろ上限です (python shrink.py で軽くできます)。")
+    return added, updated
+
+
+def push_siryou_repo() -> bool:
+    """写しの変更を commit して osaito- に push する。送れた (送るものが無かった) なら True"""
+    sg(["add", "-A"])
+    committed = False
+    if sg(["status", "--porcelain"]).stdout.strip():
+        r = sg(["commit", "-m", f"auto: update {datetime.now():%Y-%m-%d %H:%M:%S}"])
+        if r.returncode != 0:
+            log("osaito- 側の commit に失敗:")
+            print(out(r))
+            return False
+        committed = True
+    branch = siryou_branch()
+    has_up = sg(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).returncode == 0
+    ahead = sg(["rev-list", "--count", "@{u}..HEAD"]).stdout.strip() if has_up else "1"
+    if not (committed or _siryou_pending or not has_up or ahead not in ("", "0")):
+        return True   # 送るものが無い
+    log("osaito- に送っています (ファイルが大きいと時間がかかります)...")
+    r = sg(["push", "-u", "origin", branch])
+    if r.returncode != 0:
+        log("osaito- への push に失敗。向こうの変更を取り込んでもう一度試します...")
+        pr = sg(["pull", "--rebase", "-X", "theirs", "origin", branch])
+        if pr.returncode != 0:
+            sg(["rebase", "--abort"])
+            log("自動では取り込めませんでした (通信できていないか、osaito- の中身が食い違っています):")
+            print(out(pr))
+            return False
+        r = sg(["push", "-u", "origin", branch])
+        if r.returncode != 0:
+            log("osaito- に送れませんでした:")
+            print(out(r))
+            return False
+    return True
+
+
+def siryou_file_live(base: str, name: str) -> bool:
+    """osaito- の公開サイトに、そのファイルが出ているか (先頭1バイトだけ取りに行く)"""
+    try:
+        req = urllib.request.Request(
+            f"{base}/{urllib.parse.quote(name)}?t={int(time.time() * 1000)}",
+            headers={"Range": "bytes=0-0", "Cache-Control": "no-cache"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status in (200, 206)
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def wait_siryou_live(base: str, names, timeout: int) -> bool:
+    """names (最大3個) が osaito- の公開サイトに出るまで待つ。出たら True"""
+    names = list(names)[:3]
+    deadline, last = time.time() + timeout, 0.0
+    while time.time() < deadline:
+        if all(siryou_file_live(base, n) for n in names):
+            return True
+        if time.time() - last >= 30:
+            last = time.time()
+            log("osaito- の公開 (GitHub Pages) を待っています...")
+        time.sleep(5)
+    return False
+
+
+def sync_siryou():
+    """手元の siryou を osaito- に合わせる。None=対象なし、True=送れた (送るものが無かった)、False=送れなかった"""
+    global _siryou_pending
+    if not (BASE / "siryou").is_dir():
+        return None
+    if not ensure_siryou_clone():
+        return False
+    siryou_branch()
+    added, updated = mirror_siryou()
+    if added or updated:
+        log(f"siryou の変更を osaito- に反映します (新規 {len(added)} 件 / 差し替え {len(updated)} 件)")
+    ok = push_siryou_repo()
+    _siryou_pending = not ok
+    base = siryou_pages_url()
+    if ok and added and base and (BASE / "siryou_url.txt").is_file():
+        # すでに osaito- から読んでいるサイトに、新しいファイルが「まだ公開されていない」状態で出ないよう、少しだけ待つ
+        if not wait_siryou_live(base, added, 180):
+            log("新しいファイルがまだ osaito- の公開サイトに出ていません (反映に少し時間がかかっているだけかもしれません)。")
+    return ok
+
+
+def siryou_page_refs():
+    """pages/ の中に、siryou/ を直接指している書き方がないか探す。[(ファイル, 行番号)]"""
+    found = []
+    pages = BASE / "pages"
+    if not pages.is_dir():
+        return found
+    for f in sorted(pages.rglob("*")):
+        if not f.is_file() or f.suffix.lower() not in (".html", ".htm", ".js", ".css", ".json", ".txt", ".md"):
+            continue
+        try:
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for i, line in enumerate(lines, 1):
+            # 「"siryou/」「../siryou/」「/siryou/」のような書き方だけ拾う (https://…/osaito-/siryou/ のような完全なURLは対象外)
+            if re.search(r"""(?:["'(=\s,]|\.\./|\./)/?siryou/""", line, re.I):
+                found.append((f.relative_to(BASE).as_posix(), i))
+    return found
+
+
+def activate_siryou_url() -> bool:
+    """osaito- の公開を確かめて、siryou_url.txt (サイトが siryou を読む場所) を作る。使える状態なら True"""
+    flag = BASE / "siryou_url.txt"
+    base = siryou_pages_url()
+    if not base:
+        return False
+    try:
+        cur = flag.read_text(encoding="utf-8-sig").strip().rstrip("/")
+    except OSError:
+        cur = ""
+    if cur == base:
+        return True
+    names = [f.relative_to(BASE / "siryou").as_posix() for f in sorted((BASE / "siryou").rglob("*"))
+             if f.is_file() and not any(p.startswith(".") for p in f.relative_to(BASE / "siryou").parts)
+             and (SIRYOU_CLONE / SIRYOU_SUBDIR / f.relative_to(BASE / "siryou")).is_file()]
+    if not names:
+        return False
+    global _pages_wait_failed
+    log("osaito- の公開 (GitHub Pages) を確認します。初回は数分かかることがあります..." if not _pages_wait_failed else "osaito- の公開を確認します...")
+    if not wait_siryou_live(base, names, 10 if _pages_wait_failed else LIVE_TIMEOUT):
+        _pages_wait_failed = True
+        log(f"osaito- の公開サイトで siryou のファイルがまだ見えません ({base}/...)。")
+        log(f"  → GitHub の {SIRYOU_REPO_NAME} リポジトリで Settings → Pages を開き、Branch を  main / (root)  にして Save してください。")
+        log("  それまでは今まで通りの形 (サイト側の siryou) で公開を続けます。設定したあと、siryou に何か保存するか watch.py を起動し直すと続きをやります。")
+        return False
+    _pages_wait_failed = False
+    flag.write_text(base + "\n", encoding="utf-8")
+    log(f"siryou_url.txt を作りました。サイトは siryou を {base}/ から読みます。")
+    return True
+
+
+def untrack_siryou_in_main() -> None:
+    """サイト側のリポジトリから siryou を外す (手元のファイルは残す)。osaito- に移ったあとにだけ呼ぶ"""
+    ensure_gitignore(["siryou/", ".siryou_repo/"])
+    if run(["git", "ls-files", "siryou"]).stdout.strip():
+        r = run(["git", "rm", "-r", "--cached", "-q", "--ignore-unmatch", "siryou"])
+        if r.returncode == 0:
+            log("siryou を、サイト側のリポジトリの管理から外しました (手元のファイルは消えません。osaito- に移っています)。")
+        else:
+            log("siryou を管理から外せませんでした:")
+            print(out(r))
+
+
+def siryou_step() -> None:
+    """siryou を osaito- に送り、準備ができていれば、サイト側から siryou を外す"""
+    if not SIRYOU_SYNC:
+        return
+    ok = sync_siryou()
+    if not ok:
+        return
+    if not activate_siryou_url():
+        return
+    refs = siryou_page_refs()
+    if refs:
+        shown = ", ".join(f"{f} の{n}行目" for f, n in refs[:6]) + (f" ほか{len(refs) - 6}か所" if len(refs) > 6 else "")
+        warn_once("pagerefs", f"⚠ pages の中に siryou/ を直接指している書き方があります ({shown})。\n"
+                  "  siryou をサイト側から外すと、そこが表示できなくなるので、まだ外していません (今まで通り公開は続きます)。\n"
+                  f"  該当の書き方を、{siryou_pages_url()}/ファイル名 に書き換えるか、Claudeに相談してください。直ったら自動で続きをやります。")
+        return
+    untrack_siryou_in_main()
+
+
 # ---------- 自動デプロイ (手元の保存 → GitHub) ----------
 def deploy() -> bool:
     log("変更を検知。index.html を作り直します...")
+    siryou_step()   # 先に siryou を osaito- に送る (サイト側が読みに行く先を、先に用意しておく)
     r = run([sys.executable, "build.py"])
     if r.returncode != 0:
         log("build.py でエラー。GitHubには送りません:")
@@ -373,6 +692,9 @@ def main() -> None:
         sys.exit("Gitが「ブランチに乗っていない状態」です。  git switch main  などでブランチに戻ってから、もう一度起動してください。")
 
     log("起動しました。GitHubと手元を比べています...")
+    if SIRYOU_SYNC:
+        log("siryou と osaito- を比べています...")
+        siryou_step()
     sync(branch, first=True)
 
     if "--now" in sys.argv:
@@ -406,6 +728,9 @@ def main() -> None:
                 last_remote = time.time()
                 if check_remote():
                     prev = snapshot()   # 取り込みで変わったファイルを、自分の保存と勘違いしない
+                if SIRYOU_SYNC and _siryou_pending and not _offline:
+                    deploy()            # osaito- に送れていなかった分を、つながったのでやり直す
+                    prev = snapshot()
     except KeyboardInterrupt:
         log("終了します。")
 

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="90736e20a163">
+<meta name="build-id" content="047adc192bdf">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -434,7 +434,7 @@ main input[type=password]{pointer-events:auto}
   </div>
 </div>
 
-<video class="wall" data-src="siryou/wallpaper.mp4" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true"></video><noscript><video class="wall" src="siryou/wallpaper.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture aria-hidden="true"></video></noscript><div class="wall-shade" style="--shade:0.35"></div>
+<video class="wall" data-src="siryou/wallpaper.mp4" data-size="921001" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true"></video><noscript><video class="wall" src="siryou/wallpaper.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture aria-hidden="true"></video></noscript><div class="wall-shade" style="--shade:0.35"></div>
 <div class="edge" aria-hidden="true"></div>
 <canvas id="fx" aria-hidden="true"></canvas>
 <script>
@@ -821,7 +821,7 @@ main input[type=password]{pointer-events:auto}
       let timer = setTimeout(() => ctl.abort(), STALL_MS);
       const res = await fetch(src, { signal: ctl.signal });
       if (!res.ok || !res.body) throw new Error('bad response');
-      const total = Number(res.headers.get('content-length')) || 0;
+      const total = Number(res.headers.get('content-length')) || Number(wall.dataset.size) || 0;
       const reader = res.body.getReader();
       const parts = [];
       let got = 0;
@@ -1544,6 +1544,7 @@ main input[type=password]{pointer-events:auto}
       const el = new Audio();
       el.preload = 'auto';
       el.loop = loop;
+      el.crossOrigin = 'anonymous';   // 別サイト(osaito-)の音でも WebAudio で音量を変えられるように
       el.src = src;
       const t = { el, gain: null, level: 0, timer: 0, doneTimer: 0 };
       if (ctx) {

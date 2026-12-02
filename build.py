@@ -48,6 +48,22 @@ ENABLE_JS_EFFECT = True
 # WALLPAPER にファイル名を入れるとそのファイルを使う (例: "haikei.mp4")。
 # 空のままなら、siryou の中から「wallpaper」か「壁紙」という名前のファイルを自動で探す。
 SIRYOU_DIR = BASE / "siryou"
+
+
+# siryou の「ページから見えるURLの頭」。
+#   siryou_url.txt が無い → 今まで通り "siryou" (相対パス。同じサイトの中から読む)
+#   siryou_url.txt がある → そこに書かれたURL (例: https://ユーザー名.github.io/osaito-/siryou)
+# siryou_url.txt は watch.py が「osaito- に送り終えて、公開されたのを確認できたあと」に自動で作ります。手で書かなくてOK。
+# (osaito- を使うのをやめたいときは、watch.py の SIRYOU_SYNC を False にして、このファイルを消します)
+def _read_siryou_base() -> str:
+    try:
+        t = (BASE / "siryou_url.txt").read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        t = ""
+    return t.rstrip("/") if t else SIRYOU_DIR.name
+
+
+SIRYOU_BASE = _read_siryou_base()
 WALLPAPER = ""
 # ※ 下の WALLPAPERS / MAIN_SONGS / OP_SONGS / OP_MOTIONS は「初回用の初期値」。2回目以降は site_data.json が使われます
 # ★ 壁紙の一覧。「画面設定」→「壁紙」に並んで、タップで切り替えられる。書き方は OP_SONGS と同じ:
@@ -691,7 +707,7 @@ LOAD_JS = r"""
       let timer = setTimeout(() => ctl.abort(), STALL_MS);
       const res = await fetch(src, { signal: ctl.signal });
       if (!res.ok || !res.body) throw new Error('bad response');
-      const total = Number(res.headers.get('content-length')) || 0;
+      const total = Number(res.headers.get('content-length')) || Number(wall.dataset.size) || 0;
       const reader = res.body.getReader();
       const parts = [];
       let got = 0;
@@ -1052,6 +1068,7 @@ SOUND_JS = r"""
       const el = new Audio();
       el.preload = 'auto';
       el.loop = loop;
+      el.crossOrigin = 'anonymous';   // 別サイト(osaito-)の音でも WebAudio で音量を変えられるように
       el.src = src;
       const t = { el, gain: null, level: 0, timer: 0, doneTimer: 0 };
       if (ctx) {
@@ -1640,7 +1657,7 @@ CURSOR_JS = r"""
 
 def cursor_src() -> str:
     f = SIRYOU_DIR / CURSOR_SOUND
-    return f"{SIRYOU_DIR.name}/{quote(CURSOR_SOUND)}" if CURSOR_SOUND and f.is_file() else ""
+    return f"{SIRYOU_BASE}/{quote(CURSOR_SOUND)}" if CURSOR_SOUND and f.is_file() else ""
 
 
 def cursor_row_html() -> str:
@@ -2012,7 +2029,7 @@ def _fk_img(name: str, missing: list):
         if name not in missing:
             missing.append(name)
         return None
-    return "siryou/" + quote(name)
+    return SIRYOU_BASE + "/" + quote(name)
 
 
 _FK_POS = re.compile(r"^(\d+(?:\.\d+)?)\s*[%％]\s*[,、]?\s*(\d+(?:\.\d+)?)\s*[%％]$")
@@ -3112,7 +3129,7 @@ def songs_html(kind: str = "op") -> str:
     out = []
     for title, fname, note in (song_rows() if kind == "op" else main_rows()):
         ok = (SIRYOU_DIR / fname).is_file()
-        src = f"{SIRYOU_DIR.name}/{quote(fname)}"
+        src = f"{SIRYOU_BASE}/{quote(fname)}"
         sid = html.escape(fname, quote=True)
         dis = "" if ok else " disabled"
         n = f'<span class="s-note">{html.escape(note)}</span>' if note else ""
@@ -3177,7 +3194,7 @@ def motion_map() -> dict:
     for song, vid in OP_MOTIONS.items():
         f = SIRYOU_DIR / str(vid)
         if f.is_file() and f.suffix.lower() in VIDEO_EXT:
-            out[str(song)] = f"{SIRYOU_DIR.name}/{quote(f.name)}"
+            out[str(song)] = f"{SIRYOU_BASE}/{quote(f.name)}"
     return out
 
 
@@ -3203,7 +3220,7 @@ def walls_html() -> str:
             kind = "動画" if f.suffix.lower() in VIDEO_EXT else "画像"
             n += f'<span class="s-tag">{kind} {f.stat().st_size / 1048576:.1f}MB</span>'
         badge = '<span class="s-badge">選択中</span>' if ok else '<span class="s-badge off">ファイルなし</span>'
-        src = f"{SIRYOU_DIR.name}/{quote(fname)}"
+        src = f"{SIRYOU_BASE}/{quote(fname)}"
         out.append(
             f'<li><button type="button" class="song" data-kind="wall" data-id="{sid}" '
             f'data-src="{html.escape(src, quote=True)}" aria-pressed="false"{dis}>'
@@ -3219,7 +3236,7 @@ def wall_cfg_json() -> str:
     d = find_wallpaper()
     if d is not None:
         items.setdefault(d.name, d)
-    lst = [{"id": name, "src": f"{SIRYOU_DIR.name}/{quote(f.name)}",
+    lst = [{"id": name, "src": f"{SIRYOU_BASE}/{quote(f.name)}",
             "kind": "video" if f.suffix.lower() in VIDEO_EXT else "image"} for name, f in items.items()]
     cfg = {"def": d.name if d is not None else "", "gate": bool(ENABLE_LOADING_GATE), "list": lst}
     return json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/")
@@ -3452,7 +3469,7 @@ def wallpaper_html() -> str:
     if f is None:
         return ""
     # 相対パス + URLエンコード (日本語のファイル名でも動く)
-    src = f"{SIRYOU_DIR.name}/{quote(f.name)}"
+    src = f"{SIRYOU_BASE}/{quote(f.name)}"
     if f.suffix.lower() in VIDEO_EXT:
         # スマホで自動再生するには muted + playsinline が必須
         plain = (
@@ -3463,7 +3480,7 @@ def wallpaper_html() -> str:
             # JSが全部ダウンロードしてから src に入れる (二重に読み込まないよう、ここでは src を書かない)。
             # JSが使えない環境では noscript の方が使われる
             tag = (
-                f'<video class="wall" data-src="{src}" muted loop playsinline '
+                f'<video class="wall" data-src="{src}" data-size="{f.stat().st_size}" muted loop playsinline '
                 f'preload="none" disablepictureinpicture aria-hidden="true"></video>'
                 f"<noscript>{plain}</noscript>"
             )
@@ -3497,7 +3514,7 @@ def op_html() -> str:
     video, still = find_op()
     if video is None:
         return ""
-    src = f"{SIRYOU_DIR.name}/{quote(video.name)}"
+    src = f"{SIRYOU_BASE}/{quote(video.name)}"
     # 音楽が有効なときは、許可画面が終わってから JS が再生する (許可画面の裏で先に再生が進まないように)
     autoplay = "" if ENABLE_SOUND else " autoplay"
     preload = "none" if ENABLE_SOUND else "auto"  # 許可画面のあいだは読み込まない
@@ -3506,7 +3523,7 @@ def op_html() -> str:
         f'preload="{preload}" disablepictureinpicture aria-hidden="true"></video>'
     )
     if still is not None:
-        tags += f'<img class="op-still" src="{SIRYOU_DIR.name}/{quote(still.name)}" alt="" aria-hidden="true" loading="lazy">'
+        tags += f'<img class="op-still" src="{SIRYOU_BASE}/{quote(still.name)}" alt="" aria-hidden="true" loading="lazy">'
     return f'<span class="op">{tags}</span>'
 
 
