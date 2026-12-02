@@ -100,6 +100,14 @@ EDGE_WIDTH = 70
 # False: 今まで通り (許可画面もサウンド設定も出ない)
 ENABLE_SOUND = True
 
+# 最初の「音楽を流してよいか」画面の飾り (どちらも siryou の中のファイル名。無ければ飾りなしで、これまで通り動く)
+#   PERM_BG     ... 背景の名前。haikei.png / haikei1.png / haikei2.png ... (png jpg webp) を siryou から自動で探して、
+#                  PERM_BG_SEC 秒ごとに、左上から右下へ 0.5秒でペイントし直して切り替える (1枚だけなら切り替えなし)
+#   PERM_CHARA  ... 立ち絵。背景が出たあと、倒れた状態から起き上がって、バウンドして右側に収まる
+PERM_BG = "haikei"
+PERM_BG_SEC = 5
+PERM_CHARA = "tatie.png"
+
 # メイン画面で流れる曲 (siryou の中のファイル名)。無いときは、メイン画面では曲を流さないだけ
 # ★ メイン画面の曲の一覧。書き方は OP_SONGS と同じ。サウンド設定の「メイン画面」タブに並ぶ。
 #   選ぶと、いま流れているメイン画面の曲がすぐ切り替わる。まだ選んでいないときは、ファイルがある曲の一番上が流れる。
@@ -788,43 +796,47 @@ main button{pointer-events:auto}
 #t-screen:checked ~ main label[for=t-screen]{color:var(--ink);border-bottom-color:var(--glow)}
 #t-screen:checked ~ main .p-screen{display:block}
 
-/* ---------- 最初の「音楽の再生を許可しますか？」画面 ---------- */
-.perm{display:none;position:fixed;inset:0;z-index:90;align-items:center;justify-content:center;
-  text-align:center;padding:1.5rem;opacity:1;transition:opacity .5s ease;
-  background:radial-gradient(90% 70% at 50% 38%,#0c1233 0%,#050711 58%,#020308 100%)}
+/* ---------- 最初の「音楽を流してよいか」画面 (左に文章とボタン / 背景は左上→右下にペイント / 右に立ち絵) ---------- */
+.perm{display:none;position:fixed;inset:0;z-index:90;overflow:hidden;align-items:center;
+  opacity:1;transition:opacity .5s ease;background:radial-gradient(90% 70% at 50% 38%,#0c1233 0%,#050711 58%,#020308 100%)}
 html.perm-on .perm{display:flex}
 .perm.gone{opacity:0;pointer-events:none}
-.perm::before{content:"";position:absolute;inset:0;pointer-events:none;
-  background:repeating-linear-gradient(0deg,rgba(255,255,255,.03) 0 1px,transparent 1px 4px)}
-.perm::after{content:"";position:absolute;left:0;right:0;top:0;height:30%;pointer-events:none;
-  background:linear-gradient(180deg,transparent,rgba(125,243,255,.06),transparent);
-  animation:perm-scan 5s linear infinite}
-@keyframes perm-scan{from{transform:translateY(-100%)}to{transform:translateY(420%)}}
-.pc{position:absolute;width:30px;height:30px;border:2px solid rgba(125,243,255,.55)}
-.pc.tl{top:max(18px,env(safe-area-inset-top));left:18px;border-right:0;border-bottom:0}
-.pc.tr{top:max(18px,env(safe-area-inset-top));right:18px;border-left:0;border-bottom:0}
-.pc.bl{bottom:max(18px,env(safe-area-inset-bottom));left:18px;border-right:0;border-top:0}
-.pc.br{bottom:max(18px,env(safe-area-inset-bottom));right:18px;border-left:0;border-top:0}
-.perm-in{position:relative;z-index:1;max-width:34rem}
+/* 背景: ふちをぼかした斜めのマスクを左上から右下へ動かして、絵の具で塗ったように見せる (0.5秒) */
+.perm-bg{position:absolute;inset:0;z-index:0;background-size:cover;background-position:center;background-repeat:no-repeat;
+  -webkit-mask-image:linear-gradient(135deg,#000 0,#000 46%,transparent 53%);
+  mask-image:linear-gradient(135deg,#000 0,#000 46%,transparent 53%);
+  -webkit-mask-size:300% 300%;mask-size:300% 300%;
+  -webkit-mask-position:100% 100%;mask-position:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+/* 左の文字が読めるように、左端をうっすら暗くする (背景といっしょに塗られる) */
+.perm-bg::after{content:"";position:absolute;inset:0;
+  background:linear-gradient(90deg,rgba(3,5,14,.82) 0%,rgba(3,5,14,.55) 38%,rgba(3,5,14,0) 72%)}
+.perm.go .perm-bg{animation:perm-paint .5s ease-out forwards}
+@keyframes perm-paint{from{-webkit-mask-position:100% 100%;mask-position:100% 100%}to{-webkit-mask-position:0 0;mask-position:0 0}}
+/* 立ち絵: 倒れた状態で画面の外から、回転しながら起き上がって、バウンドして定位置へ。背景のペイント(0.5秒)が終わってから始まる */
+.perm-chara{position:absolute;right:clamp(0px,6vw,110px);bottom:0;height:min(90vh,980px);width:auto;max-width:58vw;
+  object-fit:contain;object-position:bottom right;pointer-events:none;z-index:1;
+  transform-origin:50% 100%;opacity:0;transform:translate(115%,18%) rotate(88deg)}
+.perm.go .perm-chara{animation:perm-stand 1.15s cubic-bezier(.33,.7,.4,1) .5s both}
+@keyframes perm-stand{
+  0%{opacity:0;transform:translate(115%,18%) rotate(88deg)}
+  6%{opacity:1}
+  42%{opacity:1;transform:translate(0,0) rotate(-9deg)}
+  57%{transform:translate(0,-5%) rotate(5deg)}
+  72%{transform:translate(0,0) rotate(-3deg)}
+  84%{transform:translate(0,-1.6%) rotate(1.2deg)}
+  100%{opacity:1;transform:none}}
+.perm-in{position:relative;z-index:2;width:min(36rem,54%);margin-left:clamp(1.5rem,7vw,6.5rem);text-align:left}
 .perm-in > *{opacity:0;transform:translateY(10px);animation:perm-rise .7s ease forwards}
-.perm-in > :nth-child(2){animation-delay:.12s}
-.perm-in > :nth-child(3){animation-delay:.24s}
-.perm-in > :nth-child(4){animation-delay:.36s}
-.perm-in > :nth-child(5){animation-delay:.5s}
+.perm-in > :nth-child(1){animation-delay:.1s}
+.perm-in > :nth-child(2){animation-delay:.22s}
+.perm-in > :nth-child(3){animation-delay:.34s}
+.perm-in > :nth-child(4){animation-delay:.48s}
 @keyframes perm-rise{to{opacity:1;transform:none}}
-.eq{display:flex;gap:5px;align-items:flex-end;justify-content:center;height:34px;margin-bottom:1.1rem}
-.eq i{display:block;width:4px;height:100%;background:var(--glow);box-shadow:0 0 10px var(--glow);
-  transform-origin:bottom;transform:scaleY(.2);animation:perm-eq 1.1s ease-in-out infinite}
-.eq i:nth-child(2){animation-duration:.8s;animation-delay:-.3s}
-.eq i:nth-child(3){animation-duration:1.3s;animation-delay:-.6s}
-.eq i:nth-child(4){animation-duration:.9s;animation-delay:-.15s}
-.eq i:nth-child(5){animation-duration:1.2s;animation-delay:-.45s}
-@keyframes perm-eq{0%,100%{transform:scaleY(.2)}50%{transform:scaleY(1)}}
-.perm-k{margin:0 0 .5rem;color:var(--glow);font-size:.8rem;font-weight:700;letter-spacing:.5em;padding-left:.5em}
-.perm-t{margin:0;font-size:clamp(1.1rem,5.3vw,2.3rem);font-weight:900;letter-spacing:.04em;line-height:1.4;text-wrap:balance;
-  text-shadow:0 0 22px rgba(125,243,255,.4)}
-.perm-s{margin:.7rem 0 0;color:var(--dim);font-size:1rem;letter-spacing:.08em}
-.perm-btns{display:flex;gap:1rem;justify-content:center;flex-wrap:wrap;margin-top:2.3rem}
+.perm-k{margin:0 0 .6rem;color:var(--glow);font-size:.8rem;font-weight:700;letter-spacing:.5em}
+.perm-t{margin:0;font-size:clamp(1.15rem,3.4vw,2.3rem);font-weight:900;letter-spacing:.04em;line-height:1.4;text-wrap:balance;
+  text-shadow:0 0 22px rgba(125,243,255,.4),0 2px 10px rgba(0,0,0,.7)}
+.perm-s{margin:.7rem 0 0;color:#e6ebff;font-size:1rem;letter-spacing:.08em;text-shadow:0 1px 8px rgba(0,0,0,.8)}
+.perm-btns{display:flex;gap:1rem;justify-content:flex-start;flex-wrap:wrap;margin-top:2.1rem}
 .pb{appearance:none;border:0;font:inherit;cursor:pointer;min-width:9.5rem;padding:.8rem 1.8rem;
   display:flex;flex-direction:column;align-items:center;line-height:1.25;
   clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%);
@@ -832,13 +844,21 @@ html.perm-on .perm{display:flex}
 .pb span{font-weight:900;font-size:1.15rem;letter-spacing:.25em;padding-left:.25em}
 .pb small{font-size:.62rem;letter-spacing:.35em;opacity:.75}
 .pb.yes{background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f}
-.pb.no{background:rgba(154,163,214,.16);color:var(--dim)}
+.pb.no{background:rgba(40,48,92,.82);color:#cfd6ff}
 .pb:hover{filter:brightness(1.18);transform:translateY(-2px)}
 .pb:active{transform:translateY(0) scale(.97)}
 .pb:focus-visible{box-shadow:inset 0 0 0 2px #fff}
+/* 縦長の画面 (スマホ): 文字を上に、立ち絵を右下に小さめに */
+@media (max-width:700px){
+  .perm{align-items:flex-start}
+  .perm-in{width:auto;margin:18vh 1.4rem 0}
+  .perm-chara{height:50vh;max-width:78vw;right:-6vw}
+  .perm-bg::after{background:linear-gradient(180deg,rgba(3,5,14,.8) 0%,rgba(3,5,14,.5) 45%,rgba(3,5,14,0) 80%)}
+}
 @media (prefers-reduced-motion:reduce){
-  .perm::after,.eq i{animation:none}
-  .eq i{transform:scaleY(.6)}
+  .perm-bg{-webkit-mask-image:none;mask-image:none}
+  .perm.go .perm-bg,.perm.go .perm-chara{animation:none}
+  .perm-chara{opacity:1;transform:none}
   .perm-in > *{animation:none;opacity:1;transform:none}
   .perm{transition:none}
 }
@@ -1009,18 +1029,77 @@ def motion_css() -> str:
             .replace("__BLUR__", f"{max(0.0, float(OP_MOTION_BLUR)):g}")
             .replace("__VEIL__", f"{min(1.0, max(0.0, float(OP_MOTION_VEIL))):g}"))
 
-PERM_HTML = """<div class="perm" role="dialog" aria-modal="true" aria-labelledby="perm-t">
-  <span class="pc tl"></span><span class="pc tr"></span><span class="pc bl"></span><span class="pc br"></span>
+def perm_bg_files() -> list:
+    """siryou から haikei.png / haikei1.png / haikei2.png ... を探す (無印が先、あとは数字の順)。1枚も見つからなければ haikei.png だけ"""
+    if not PERM_BG:
+        return []
+    pat = re.compile(r"^" + re.escape(PERM_BG) + r"(\d*)\.(png|jpe?g|webp)$", re.I)
+    found = []
+    try:
+        for f in SIRYOU_DIR.iterdir():
+            m = pat.match(f.name)
+            if m and f.is_file():
+                found.append((int(m.group(1)) if m.group(1) else -1, f.name))
+    except OSError:
+        pass
+    names = [n for _, n in sorted(found)]
+    return names or [f"{PERM_BG}.png"]
+
+
+def perm_html_build() -> str:
+    """最初の画面。背景・立ち絵は siryou の画像 (無ければ飾りなし)。画像が読み込めてから動きを始める"""
+    def url(name: str) -> str:
+        return html.escape(f"{SIRYOU_BASE}/{quote(name)}", quote=True)
+    bgs = perm_bg_files()
+    bg = (f'<div class="perm-bg" style="background-image:url({url(bgs[0])})" aria-hidden="true"></div>'
+          if bgs else "")
+    chara = (f'<img class="perm-chara" src="{url(PERM_CHARA)}" alt="" decoding="async" '
+             f'onerror="this.remove()">') if PERM_CHARA else ""
+    first = [f"{SIRYOU_BASE}/{quote(bgs[0])}"] if bgs else []
+    if PERM_CHARA:
+        first.append(f"{SIRYOU_BASE}/{quote(PERM_CHARA)}")
+    all_bg = [f"{SIRYOU_BASE}/{quote(n)}" for n in bgs]
+    ms = max(1000, int(float(PERM_BG_SEC) * 1000))
+    return f"""<div class="perm" role="dialog" aria-modal="true" aria-labelledby="perm-t">
+  {bg}
+  {chara}
   <div class="perm-in">
-    <div class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <p class="perm-k">SOUND</p>
-    <h2 class="perm-t" id="perm-t">このサイトでは音楽が流れます</h2>
-    <p class="perm-s">音楽の再生を許可しますか？</p>
+    <h2 class="perm-t" id="perm-t">ここにはBGMがあります</h2>
+    <p class="perm-s">音を出して、再生してもいいですか？</p>
     <div class="perm-btns">
       <button type="button" class="pb yes" data-perm="yes"><span>はい</span><small>YES</small></button>
       <button type="button" class="pb no" data-perm="no"><span>いいえ</span><small>NO</small></button>
     </div>
   </div>
+  <script>(function(){{var p=document.currentScript.parentNode,done=false;
+    function go(){{if(!done){{done=true;p.classList.add('go');cycle()}}}}
+    var F={json.dumps(first)},A={json.dumps(all_bg)},MS={ms},n=F.length;
+    function cycle(){{
+      if(A.length<2||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+      var k=0;
+      function next(){{
+        if(!p.isConnected||p.classList.contains('gone'))return;
+        if(document.hidden){{setTimeout(next,500);return}}
+        var j=(k+1)%A.length,u=A[j],i=new Image(),t=Date.now();
+        function show(){{
+          if(!p.isConnected||p.classList.contains('gone'))return;
+          k=j;
+          var d=document.createElement('div');d.className='perm-bg';d.setAttribute('aria-hidden','true');
+          d.style.backgroundImage='url("'+u+'")';
+          var old=p.querySelectorAll('.perm-bg');p.appendChild(d);
+          setTimeout(function(){{for(var q=0;q<old.length;q++)if(old[q].parentNode)old[q].remove()}},650);
+          setTimeout(next,MS);
+        }}
+        i.onload=show;
+        i.onerror=function(){{k=j;setTimeout(next,500)}};   // 読めない画像は飛ばす
+        i.src=u;
+      }}
+      setTimeout(next,MS);
+    }}
+    if(!n){{go();return}}
+    F.forEach(function(u){{var i=new Image();i.onload=i.onerror=function(){{if(--n<=0)go()}};i.src=u}});
+    setTimeout(go,4000)}})()</script>
 </div>"""
 
 # 許可画面 → ロード画面の曲 → (入場) → メイン画面の曲 の流れと、サウンド設定の動き
@@ -3870,7 +3949,7 @@ def build_page() -> str:
             "<script>document.documentElement.classList.add('perm-on');"
             "window.__perm=new Promise(function(r){window.__permResolve=r})</script>\n"
         )
-        perm_html = PERM_HTML
+        perm_html = perm_html_build()
         sound_radio = (
             '<input type="radio" name="tab" id="t-screen" class="sr">'
             '<input type="radio" name="tab" id="t-sound" class="sr">'
