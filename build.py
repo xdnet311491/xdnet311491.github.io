@@ -37,7 +37,7 @@ VERSION_FILE = BASE / "version.json"
 # True にして build.py を実行すると、入場前の画面に「現在閉鎖中です」と出て、はい/いいえが押せなくなる (サイト閉鎖)。
 # ※ 閉鎖中でも、入場画面の左端の「管理者」から dev_password.txt のパスワードを入れると、その人だけ入れます (トークンは不要)。
 # ※ 一般の方への開放は、False に戻して build.py を実行 → push します。
-SITE_CLOSED = True
+SITE_CLOSED = False
 
 SITE_TITLE = "xdnet311491/internet archive☆"
 COLS, ROWS = 22, 40  # (JSなしモード用) エフェクト用マス目の数
@@ -45,7 +45,7 @@ COLS, ROWS = 22, 40  # (JSなしモード用) エフェクト用マス目の数
 # True : ブルアカ風のタップ/なぞりエフェクト。書き出すindex.htmlの中にJavaScriptが入る
 #        (あなたが触るのは build.py だけ。JSファイルを別に用意する必要はない)
 # False: JSなし。CSSだけのマス目エフェクト(タッチのなぞりは出にくい)
-ENABLE_JS_EFFECT = False
+ENABLE_JS_EFFECT = True
 
 # ---------- 壁紙 ----------
 # index.html と同じ階層の siryou フォルダに壁紙を置く。

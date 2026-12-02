@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="3dc5113f0fb0">
+<meta name="build-id" content="ae132d9cb6ca">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -75,10 +75,16 @@ h1{margin:0 0 .8rem;font-size:1.7rem;font-weight:900;letter-spacing:.03em}
 @media (prefers-reduced-motion:reduce){.gt{animation:none}.grid i::before{transition:none}
   .gate,main{transition:none}}
 
+html,body{height:100%;overflow:hidden;touch-action:none}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:100}
+main{height:100vh;height:100dvh;display:flex;flex-direction:column;
+  padding-bottom:max(1.2rem,env(safe-area-inset-bottom))}
+.panel{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;pointer-events:auto}
+
 .wall{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none}
 .wall-shade{position:fixed;inset:0;z-index:0;pointer-events:none;background:rgba(10,14,42,var(--shade,.35))}
 @media (prefers-reduced-motion:reduce){video.wall{display:none}}
-.viewer iframe{min-height:70vh}
+
 .hint{display:grid;justify-items:center;align-items:center}
 .load,.ready{grid-area:1/1;display:flex;flex-direction:column;align-items:center;gap:.5rem}
 .load{opacity:0;pointer-events:none;color:var(--dim);font-size:.95rem;letter-spacing:.12em;
@@ -516,7 +522,177 @@ main input[type=password]{pointer-events:auto}
 
 <video class="wall" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper.mp4" data-size="921001" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true"></video><noscript><video class="wall" src="https://xdnet311491.github.io/osaito-/siryou/wallpaper.mp4" autoplay muted loop playsinline preload="auto" disablepictureinpicture aria-hidden="true"></video></noscript><div class="wall-shade" style="--shade:0.35"></div>
 <div class="edge" aria-hidden="true"></div>
-<div class="grid" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+<script>
+(() => {
+  const cv = document.getElementById('fx');
+  const ctx = cv.getContext('2d');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  const TAU = Math.PI * 2;
+  const TAP_MS = 900;     // タップ演出の長さ
+  const TRAIL_MS = 380;   // 尾が消えるまでの時間
+  let W = 0, H = 0;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
+  const taps = [], pts = [], tris = [];
+  const held = new Set();
+  let last = null, acc = 0, newStroke = true;
+
+  function tri(x, y, s, rot) {
+    ctx.beginPath();
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i * TAU) / 3;
+      ctx.lineTo(x + Math.cos(a) * s, y + Math.sin(a) * s);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function spawnTri(x, y, now) {
+    tris.push({
+      x: x + (Math.random() - 0.5) * 22, y: y + (Math.random() - 0.5) * 22,
+      vx: (Math.random() - 0.5) * 0.4, vy: (Math.random() - 0.5) * 0.4 - 0.1,
+      t: now, life: 500 + Math.random() * 300,
+      rot: Math.random() * TAU, s: 3 + Math.random() * 3,
+      white: Math.random() < 0.5,
+    });
+  }
+
+  window.addEventListener('pointerdown', (e) => {
+    held.add(e.pointerId);
+    last = { x: e.clientX, y: e.clientY };
+    newStroke = true;
+    taps.push({ x: e.clientX, y: e.clientY, t: performance.now(), rot: Math.random() * TAU });
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    // マウスは動かすだけで尾が出る。タッチ/ペンは触れている間だけ
+    if (e.pointerType !== 'mouse' && !held.has(e.pointerId)) return;
+    const now = performance.now();
+    const x = e.clientX, y = e.clientY;
+    if (last) {
+      acc += Math.hypot(x - last.x, y - last.y);
+      if (acc > 34) { acc = 0; spawnTri(x, y, now); }
+    }
+    pts.push({ x, y, t: now, b: newStroke });
+    newStroke = false;
+    last = { x, y };
+  });
+
+  const release = (e) => { held.delete(e.pointerId); last = null; newStroke = true; };
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+
+  function drawTap(tp, now) {
+    const p = (now - tp.t) / TAP_MS;
+    if (p >= 1) return false;
+    const { x, y } = tp;
+
+    let r;
+    if (p < 0.12) r = lerp(3, 9, p / 0.12);
+    else if (p < 0.35) r = lerp(9, 22, (p - 0.12) / 0.23);
+    else r = lerp(22, 31, (p - 0.35) / 0.65);
+
+    const fillA = p < 0.35 ? 1 : 1 - Math.min(1, (p - 0.35) / 0.2);
+    const fade = p < 0.55 ? 1 : 1 - (p - 0.55) / 0.45;
+
+    ctx.shadowColor = 'rgba(70,140,255,.95)';
+    ctx.shadowBlur = 18;
+
+    if (fillA > 0) {
+      ctx.globalAlpha = fillA;
+      ctx.fillStyle = p < 0.12 ? '#cfe0ff' : '#5b9bff';
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+    }
+
+    if (p >= 0.08) {
+      ctx.globalAlpha = Math.max(0, fade);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = p < 0.5 ? '#ffffff' : '#8fdcff';
+      if (p < 0.35) {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+      } else {
+        // 輪が3つの弧に割れて、すきまが広がりながら回る
+        const gap = lerp(0, 1.0, (p - 0.35) / 0.3);
+        const seg = TAU / 3;
+        for (let i = 0; i < 3; i++) {
+          const a0 = tp.rot + p * 3 + i * seg + gap / 2;
+          ctx.beginPath(); ctx.arc(x, y, r, a0, a0 + seg - gap); ctx.stroke();
+        }
+      }
+    }
+
+    if (p > 0.1) {
+      ctx.globalAlpha = Math.max(0, 1 - (p - 0.15) / 0.75);
+      ctx.fillStyle = '#ffffff';
+      const d = r + 9 + p * 16, sz = lerp(4.5, 2.5, p);
+      for (let k = 0; k < 4; k++) {
+        const ang = tp.rot - p * 2.5 + (k * TAU) / 4;
+        tri(x + Math.cos(ang) * d, y + Math.sin(ang) * d, sz, ang);
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.shadowBlur = 0;
+    return true;
+  }
+
+  function drawTrail(now) {
+    while (pts.length && now - pts[0].t > TRAIL_MS) pts.shift();
+    ctx.lineCap = 'round';
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i], b = pts[i - 1];
+      if (a.b) continue;                       // 別のなぞりとはつなげない
+      const k = 1 - (now - a.t) / TRAIL_MS;    // 新しいほど1、古いほど0
+      if (k <= 0) continue;
+      const w = 1 + k * 4.5;
+      ctx.shadowColor = 'rgba(0,150,255,.9)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = 'rgba(20,170,255,' + k + ')';
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(210,242,255,' + k * 0.85 + ')';  // 中心の白っぽい芯
+      ctx.lineWidth = w * 0.35;
+      ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(a.x, a.y); ctx.stroke();
+    }
+  }
+
+  function drawTris(now) {
+    for (let i = tris.length - 1; i >= 0; i--) {
+      const t = tris[i];
+      const k = 1 - (now - t.t) / t.life;
+      if (k <= 0) { tris.splice(i, 1); continue; }
+      t.x += t.vx; t.y += t.vy; t.rot += 0.04;
+      ctx.globalAlpha = k;
+      ctx.fillStyle = t.white ? '#ffffff' : '#7fd0ff';
+      tri(t.x, t.y, t.s * (0.5 + k * 0.5), t.rot);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function frame(now) {
+    ctx.clearRect(0, 0, W, H);
+    drawTrail(now);
+    drawTris(now);
+    for (let i = taps.length - 1; i >= 0; i--) {
+      if (!drawTap(taps[i], now)) taps.splice(i, 1);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
 <script>
 (() => {
   const v = document.querySelector('.op-video');
