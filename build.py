@@ -817,7 +817,7 @@ html.perm-on .perm{display:flex}
 .perm.go .perm-bg{animation:perm-paint .5s ease-out forwards}
 @keyframes perm-paint{from{-webkit-mask-position:100% 100%;mask-position:100% 100%}to{-webkit-mask-position:0 0;mask-position:0 0}}
 /* 立ち絵: 倒れた状態で画面の外から、回転しながら起き上がって、バウンドして定位置へ。背景のペイント(0.5秒)が終わってから始まる */
-.perm-chara{position:absolute;right:0;bottom:0;height:min(100vh,1100px);width:auto;max-width:64vw;
+.perm-chara{position:absolute;right:0;bottom:0;height:min(82vh,900px);width:auto;max-width:54vw;
   object-fit:contain;object-position:bottom right;pointer-events:none;z-index:1;
   transform-origin:50% 100%;opacity:0;transform:translate(115%,18%) rotate(88deg)}
 .perm.go .perm-chara{animation:perm-stand 1s cubic-bezier(.3,.7,.4,1) .5s both}
@@ -840,7 +840,7 @@ html.perm-on .perm{display:flex}
 .perm-t{margin:0;font-size:clamp(1.6rem,4.8vw,3.3rem);font-weight:900;letter-spacing:.04em;line-height:1.4;text-wrap:balance;
   text-shadow:0 0 22px rgba(125,243,255,.4),0 2px 10px rgba(0,0,0,.7)}
 .perm-s{margin:.9rem 0 0;color:#e6ebff;font-size:clamp(1.05rem,1.8vw,1.35rem);letter-spacing:.08em;text-shadow:0 1px 8px rgba(0,0,0,.8)}
-.perm-btns{display:flex;gap:1rem;justify-content:flex-start;flex-wrap:wrap;margin-top:2.1rem}
+.perm-btns{display:flex;gap:1rem;justify-content:flex-start;flex-wrap:wrap;margin-top:clamp(3.5rem,12vh,7rem)}
 /* サーバーに入れないとき・閉鎖中: ボタンは押せない (⛔ マーク付き) */
 .perm-st{margin:1rem 0 0;color:#ffd0d0;font-size:.95rem;letter-spacing:.06em;text-shadow:0 1px 8px rgba(0,0,0,.85)}
 .perm-st[hidden]{display:none}
@@ -860,7 +860,7 @@ html.perm-on .perm{display:flex}
 /* 縦長の画面 (スマホ): 文字を上に、立ち絵を右下に小さめに */
 @media (max-width:700px){
   .perm-in{width:auto;margin:7vh 1.4rem 0}
-  .perm-chara{height:54vh;max-width:80vw;right:-4vw}
+  .perm-chara{height:46vh;max-width:70vw;right:-4vw}
   .perm-bg::after{background:linear-gradient(180deg,rgba(3,5,14,.8) 0%,rgba(3,5,14,.5) 45%,rgba(3,5,14,0) 80%)}
 }
 @media (prefers-reduced-motion:reduce){
