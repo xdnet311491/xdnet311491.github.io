@@ -660,6 +660,71 @@ UPDATE_JS = r"""
 })();
 """
 
+# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出して、音声選択の画面 (「現在閉鎖中です」) に戻す
+# ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る
+# ・管理者 (開発者機能のパスワードを入れた人) は追い出さない。入場前の画面 (perm-on) のあいだは何もしない
+CLOSE_CSS = """
+.cls{position:fixed;inset:0;z-index:300;display:grid;place-content:center;justify-items:center;gap:.8rem;text-align:center;
+  background:rgba(5,8,28,.88);color:var(--ink);padding:1.5rem;animation:cls-in .4s ease both}
+@keyframes cls-in{from{opacity:0}}
+.cls b{font-size:clamp(1.3rem,5vw,2rem);letter-spacing:.12em}
+.cls span{font-size:clamp(1rem,3.6vw,1.4rem);color:var(--glow);font-variant-numeric:tabular-nums}
+.cls small{color:var(--dim)}
+"""
+
+CLOSE_JS = r"""
+(() => {
+  if (location.protocol === 'file:') return;
+  const root = document.documentElement;
+  let timer = null, shown = false;
+  const isAdmin = () => {
+    try {
+      const c = JSON.parse(document.getElementById('dev-cfg').textContent);
+      return !!c && sessionStorage.getItem('osaito-dev-ok') === c.hash;
+    } catch (e) { return false; }
+  };
+  async function closedNow(url, optional) {
+    const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+    if (optional && r.status === 404) return false;
+    if (!r.ok) throw new Error('http ' + r.status);
+    const j = await r.json();
+    return !!(j && j.closed);
+  }
+  async function check() {
+    if (shown || root.classList.contains('perm-on') || isAdmin()) return;
+    try {
+      const a = await closedNow('version.json', false);
+      const b = await closedNow('closed.json', true);
+      if ((a || b) && !isAdmin()) show();
+    } catch (e) { /* つながらないときは何もしない (入場前の画面とは違い、入っている人は追い出さない) */ }
+  }
+  function show() {
+    shown = true;
+    clearInterval(timer);
+    const box = document.createElement('div');
+    box.className = 'cls';
+    box.setAttribute('role', 'alert');
+    const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
+    const n = document.createElement('span');
+    const sm = document.createElement('small'); sm.textContent = '音声選択の画面に戻ります';
+    box.append(t, n, sm);
+    document.body.append(box);
+    let left = 3;
+    const paint = () => { n.textContent = 'あと ' + left + ' 秒'; };
+    paint();
+    const iv = setInterval(() => {
+      left--;
+      if (left > 0) { paint(); return; }
+      clearInterval(iv);
+      n.textContent = 'あと 0 秒';
+      location.replace(location.pathname + '?c=' + Date.now());   // 読み込み直し = 音声選択の画面 (閉鎖中の表示) に戻る
+    }, 1000);
+  }
+  timer = setInterval(check, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
+"""
+
 OP_CSS = """
 .gate.has-op{background:#fff;gap:1.6rem}
 .op{display:block;width:min(92vw,1100px)}
@@ -1651,7 +1716,7 @@ SOUND_JS = r"""
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
         if (h2) h2.textContent = ok ? orig.h : '現在閉鎖中です';
-        if (sub) sub.textContent = ok ? orig.s : 'つながり次第、選べるようになります';
+        if (sub) sub.textContent = ok ? orig.s : '閉鎖解除後、サイトに入れます';
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
@@ -4184,6 +4249,9 @@ def build_page() -> str:
     if ENABLE_UPDATE_NOTICE:
         extra_css += UPDATE_CSS
         fx_html += f"\n<script>{UPDATE_JS}</script>"
+    if ENABLE_JS_EFFECT:
+        extra_css += CLOSE_CSS
+        fx_html += f"\n<script>{CLOSE_JS}</script>"
     if op:
         extra_css += OP_CSS
         gate = f'<label class="gate has-op" for="enter">\n  {motion_html()}\n  {op}\n  {HINT_HTML}\n</label>'
