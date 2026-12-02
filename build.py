@@ -4,7 +4,7 @@
 構成:
   build.py
   channels.json   ... チャンネルコーナーの内容
-  blog.txt        ... ブログタブの設定 (表示するXのアカウント・件数など)
+  blog.txt        ... ブログタブの設定 (Xのアカウント・note などの記事の取り込み)
   fukyou.txt      ... 布教部屋の中身 (部屋 → 項目 → 詳細ページ)。書き方は先頭の注釈を見る
   pages/          ... お遊びコーナーに並べるHTMLを置く場所。.html を置くと一覧に自動で入る
   siryou/         ... 壁紙 (wallpaper.mp4) と 入場画面のアニメ (op.mp4) などを置く場所
@@ -2114,43 +2114,67 @@ TABS_JS = r"""
 """
 
 # ---------- ブログタブ (blog.txt) ----------
-# Xの自分の投稿を、そのまま表示する。設定は全部 blog.txt に書く (build.py は触らなくてよい)。
-#  ・APIキーは不要。Xの公式の埋め込みを使う。画像・動画・音声もXのサーバーから直接読むので、こちらの容量は使わない。
-#  ・先読み「する」: サイトに入ったあと、裏で先にXを読み込んでおく → ブログタブを開いたときには出来上がっている。
-#    「しない」: ブログタブを開く (またはタブに触れる) まで、Xへの通信は一切しない。
+# 「ブログ」タブには、次の2つを出せる。設定は全部 blog.txt に書く (build.py は触らなくてよい)。
+#  ① 他のブログ (note・はてなブログ・WordPress・Zenn など) の記事を、RSS から取り込んで、このサイトの中にコピーして表示する
+#     ・build.py を実行したときに取り込む → 公開されるのは「コピーした文字と画像」だけ。見る人のブラウザは、元のブログに一切つながない
+#     ・noteの無料のRSSは「記事の冒頭の一部分」までしか配信されない (全文は note pro の機能)。他のブログは全文が来ることが多い
+#     ・必ず「出典」と元記事へのリンクを付ける。取り込めなかったときは、前回のコピー (blog_feed_cache.json) を使う
+#  ② Xの自分の投稿 (公式の埋め込み。APIキー不要。画像・動画・音声はXのサーバーから直接読むので容量を使わない)
 BLOG_FILE = BASE / "blog.txt"
+BLOG_CACHE_FILE = BASE / "blog_feed_cache.json"   # コピーした記事の控え (自動で作られる。消してもOK)
+BLOG_IMG_DIR = BASE / "blog_img"                  # コピーした画像の置き場 (自動で作られる・整理される。手で入れない)
 
 BLOG_DEFAULT = """// ===== ブログタブの設定はこのファイルだけで編集します (保存すると自動で公開サイトに反映) =====
 // ・// で始まる行は無視されます (メモ用)
 // ・「項目: 値」の形で書きます。: は全角の ： でもOK
 
+// ---------- ① 他のブログの記事を取り込む (省略OK) ----------
+// noteのユーザー名 (https://note.com/ユーザー名 の部分)。複数書いてもOK
+// note: ユーザー名
+// note以外のブログは、RSS/Atom のURLを書きます (はてなブログ・WordPress・Zenn・Qiita など)
+// フィード: https://example.com/feed
+// 全体で最新の何件まで載せるか (1〜50)
+記事数: 10
+// 画像の扱い: 保存する (このサイトにコピー。元のブログに繋がらない) / リンク (元のURLのまま表示。容量ゼロ) / なし
+画像: 保存する
+
+// ---------- ② Xの自分の投稿 (省略OK) ----------
 // 表示するXのアカウント (@は付けても付けなくてもOK。プロフィールのURLを貼ってもOK)
+// Xを出さないときは、この行を消すか、// を付けてください
 アカウント: eroich1919810
 
 // 最新の何件を出すか (1〜20)。少ないほど速く表示されます
 件数: 5
 
 // サイトに入ったあと、裏で先にXを読み込んでおく (する / しない)
-// 「する」だと、ブログタブを開いたときにはもう出来上がっていて速いです
+// 「する」だと、Xを見るときにはもう出来上がっていて速いです
 先読み: する
 
 // この秒数たっても出なければ「読み込めませんでした」を出す (5〜60)
 待ち時間: 15
 
-// ---- 確実に見せたい投稿 (省略OK) ----
+// 確実に見せたいXの投稿があるときは、投稿のURLを1行ずつ書きます (省略OK)
 // Xにログインしていない人には、最新の投稿の一覧が空になることがあります (Xの不具合)。
-// 確実に見せたい投稿があるときは、下の例のように、投稿のURLを1行ずつ書いてください。
 // 1件でも書くと「最新の投稿」の代わりに、書いた投稿だけが表示されます。
 // https://x.com/eroich1919810/status/1234567890123456789
 """
 
+import ipaddress
+import urllib.request as _urlreq
+import xml.etree.ElementTree as _ET
+import datetime as _dt
+import email.utils as _eutils
+from html.parser import HTMLParser as _HTMLParser
+from urllib.parse import urlparse as _urlparse, urljoin as _urljoin
+
 _BLOG_CACHE = None
 _BLOG_YES = {"する", "はい", "on", "yes", "true", "1", "オン", "有効", "ON"}
 _BLOG_NO = {"しない", "いいえ", "off", "no", "false", "0", "オフ", "無効", "OFF"}
+_BLOG_UA = "Mozilla/5.0 (compatible; osaito-site-build/1.0)"
 
 
 def _blog_cfg() -> dict:
-    """blog.txt を読んで {name, limit, preload, timeout, manual:[...]} にする (ファイルが無ければ作る)"""
+    """blog.txt を読んで設定にする (ファイルが無ければ作る)"""
     global _BLOG_CACHE
     if _BLOG_CACHE is not None:
         return _BLOG_CACHE
@@ -2158,12 +2182,13 @@ def _blog_cfg() -> dict:
         BLOG_FILE.write_text(BLOG_DEFAULT, encoding="utf-8")
         print("blog.txt を新しく作りました (ブログタブの設定はこのファイルを編集します)")
     text = BLOG_FILE.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-    cfg = {"name": "", "limit": 5, "preload": True, "timeout": 15, "manual": [], "warn": []}
+    cfg = {"name": "", "limit": 5, "preload": True, "timeout": 15, "manual": [],
+           "feeds": [], "max_posts": 10, "images": "save", "warn": []}
     for n, raw in enumerate(text.split("\n"), 1):
         line = raw.strip()
         if not line or line.startswith("//") or line.startswith("#"):
             continue
-        m = re.search(r"status(?:es)?/(\d+)", line)          # 投稿のURL
+        m = re.search(r"status(?:es)?/(\d+)", line)          # Xの投稿のURL
         if m or re.fullmatch(r"\d{8,}", line):
             cfg["manual"].append(m.group(1) if m else line)
             continue
@@ -2175,7 +2200,7 @@ def _blog_cfg() -> dict:
         if key in ("アカウント", "account"):
             u = re.search(r"(?:x|twitter)\.com/@?([A-Za-z0-9_]+)", val)
             name = (u.group(1) if u else val).lstrip("@＠").strip()
-            if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", name):
+            if name and not re.fullmatch(r"[A-Za-z0-9_]{1,15}", name):
                 sys.exit(f"blog.txt の {n} 行目: アカウント「{val}」が正しくありません。\n"
                          "  Xのユーザー名 (英数字と _ だけ、15文字まで) か、プロフィールのURLを書いてください。")
             cfg["name"] = name
@@ -2198,21 +2223,408 @@ def _blog_cfg() -> dict:
                 cfg["timeout"] = max(5, min(60, int(d.group())))
             else:
                 cfg["warn"].append(f"{n}行目: 待ち時間「{val}」は数字ではないので、{cfg['timeout']}秒にしました")
+        elif key in ("note", "ノート", "note.com"):
+            u = re.search(r"note\.com/@?([A-Za-z0-9_\-]+)", val)
+            h = (u.group(1) if u else val).lstrip("@＠").strip()
+            if re.fullmatch(r"[A-Za-z0-9_\-]{1,40}", h):
+                cfg["feeds"].append({"url": f"https://note.com/{h}/rss", "label": "note", "handle": h})
+            else:
+                cfg["warn"].append(f"{n}行目: noteのユーザー名「{val}」が正しくないので無視しました")
+        elif key in ("フィード", "feed", "rss", "RSS"):
+            if re.match(r"^https?://", val):
+                cfg["feeds"].append({"url": val, "label": "", "handle": ""})
+            else:
+                cfg["warn"].append(f"{n}行目: フィードは https:// から始まるURLで書いてください")
+        elif key in ("記事数", "posts"):
+            d = re.search(r"\d+", val)
+            if d:
+                cfg["max_posts"] = max(1, min(50, int(d.group())))
+            else:
+                cfg["warn"].append(f"{n}行目: 記事数「{val}」は数字ではないので、{cfg['max_posts']}件にしました")
+        elif key in ("画像", "images"):
+            if val in ("保存する", "保存", "する", "save") or val in _BLOG_YES:
+                cfg["images"] = "save"
+            elif val in ("リンク", "link", "元のまま"):
+                cfg["images"] = "link"
+            elif val in ("なし", "しない", "none") or val in _BLOG_NO:
+                cfg["images"] = "none"
+            else:
+                cfg["warn"].append(f"{n}行目: 画像「{val}」は「保存する」「リンク」「なし」のどれかで書いてください (「保存する」にしました)")
         else:
             cfg["warn"].append(f"{n}行目: 「{key}」という項目は無いので無視しました")
-    if not cfg["name"] and not cfg["manual"]:
-        sys.exit("blog.txt に「アカウント: ユーザー名」を書いてください (または、見せたい投稿のURLを書いてください)。")
+    if not cfg["name"] and not cfg["manual"] and not cfg["feeds"]:
+        sys.exit("blog.txt に「アカウント: ユーザー名」か「note: ユーザー名」を書いてください。")
     _BLOG_CACHE = cfg
     return cfg
 
 
+# ---------- 取り込み: ネットから取る道具 ----------
+def _blog_public_url(u: str) -> bool:
+    """http/https で、パソコン内や家庭内のアドレスではないときだけ True (変なURLを取りに行かない)"""
+    try:
+        p = _urlparse(u)
+        h = (p.hostname or "").lower()
+    except ValueError:
+        return False
+    if p.scheme not in ("http", "https") or not h:
+        return False
+    if h == "localhost" or h.endswith((".local", ".internal", ".lan")):
+        return False
+    try:
+        return ipaddress.ip_address(h).is_global
+    except ValueError:
+        return True
+
+
+def _blog_http_get(url: str, limit: int, timeout: int = 15):
+    if not _blog_public_url(url):
+        raise ValueError("公開されたURLではありません")
+    req = _urlreq.Request(url, headers={"User-Agent": _BLOG_UA, "Accept": "*/*"})
+    with _urlreq.urlopen(req, timeout=timeout) as r:
+        ctype = r.headers.get("Content-Type", "")
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f"大きすぎます (上限 {limit // 1024}KB)")
+    return data, ctype
+
+
+# ---------- 取り込み: 本文のHTMLを安全な形に直す (許可した タグ だけ残す) ----------
+_BP_ALLOWED = {"p", "br", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "blockquote", "strong", "b",
+               "em", "i", "a", "img", "figure", "figcaption", "hr", "pre", "code"}
+_BP_SKIP = {"script", "style", "iframe", "object", "embed", "noscript", "template", "svg", "form", "button",
+            "video", "audio", "textarea", "select", "head", "title", "canvas", "math"}
+_BP_VOID = {"br", "hr", "img"}
+_BP_HEAD = {"h1": "h3", "h2": "h3", "h3": "h4", "h4": "h4", "h5": "h4", "h6": "h4"}
+
+
+class _BpSan(_HTMLParser):
+    def __init__(self, base: str):
+        super().__init__(convert_charrefs=True)
+        self.base, self.out, self.stack, self.skip, self.imgs = base, [], [], 0, 0
+
+    def _url(self, v):
+        if not v:
+            return None
+        u = _urljoin(self.base, v.strip())
+        return u if _blog_public_url(u) else None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _BP_SKIP:
+            self.skip += 1
+            return
+        if self.skip or tag not in _BP_ALLOWED:
+            return
+        a = dict(attrs)
+        if tag == "img":
+            u = self._url(a.get("src") or a.get("data-src"))
+            if u and self.imgs < 30:
+                self.imgs += 1
+                self.out.append(f'<img src="{html.escape(u, quote=True)}" alt="{html.escape(a.get("alt") or "", quote=True)}" '
+                                'loading="lazy" referrerpolicy="no-referrer">')
+            return
+        if tag in _BP_VOID:
+            self.out.append(f"<{tag}>")
+            return
+        t = _BP_HEAD.get(tag, tag)
+        if tag == "a":
+            u = self._url(a.get("href"))
+            if not u:
+                return
+            self.out.append(f'<a href="{html.escape(u, quote=True)}" target="_blank" rel="noopener noreferrer nofollow">')
+        else:
+            self.out.append(f"<{t}>")
+        self.stack.append(t)
+
+    def handle_endtag(self, tag):
+        if tag in _BP_SKIP:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag not in _BP_ALLOWED or tag in _BP_VOID:
+            return
+        t = _BP_HEAD.get(tag, tag)
+        if t in self.stack:
+            while self.stack:
+                x = self.stack.pop()
+                self.out.append(f"</{x}>")
+                if x == t:
+                    break
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.out.append(html.escape(data))
+
+    def result(self) -> str:
+        while self.stack:
+            self.out.append(f"</{self.stack.pop()}>")
+        return "".join(self.out)
+
+
+def _bp_clean(raw: str, base: str) -> str:
+    raw = (raw or "").strip()[:200000]
+    if not raw:
+        return ""
+    if "<" not in raw:                                    # ただの文章 → 段落にする
+        paras = [p.strip() for p in re.split(r"\n{2,}", raw) if p.strip()]
+        return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras)[:60000]
+    p = _BpSan(base)
+    try:
+        p.feed(raw)
+        p.close()
+    except Exception:
+        return ""
+    return p.result()[:60000]
+
+
+# ---------- 取り込み: RSS / Atom を読む ----------
+def _bp_ln(tag) -> str:
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+
+def _bp_date(s: str) -> str:
+    s = (s or "").strip()
+    if not s:
+        return ""
+    d = None
+    try:
+        d = _eutils.parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError):
+        pass
+    if d is None:
+        try:
+            d = _dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=_dt.timezone.utc)
+    return d.astimezone(_dt.timezone(_dt.timedelta(hours=9))).isoformat()
+
+
+def _blog_parse_feed(data: bytes, feed_url: str):
+    """RSS 2.0 / RSS 1.0 / Atom → (フィードの名前, [{title, link, date, html, image}])"""
+    root = _ET.fromstring(data)
+    src = ""
+    for ch in root.iter():
+        if _bp_ln(ch.tag) in ("channel", "feed"):
+            for c in ch:
+                if _bp_ln(c.tag) == "title":
+                    src = "".join(c.itertext()).strip()
+                    break
+            break
+    items = []
+    for e in root.iter():
+        if _bp_ln(e.tag) not in ("item", "entry"):
+            continue
+        kids: dict = {}
+        for c in e:
+            kids.setdefault(_bp_ln(c.tag), []).append(c)
+        text = lambda k: "".join(kids[k][0].itertext()).strip() if kids.get(k) else ""
+        title = text("title")
+        link = ""
+        for c in kids.get("link", []):
+            if c.get("href"):                              # Atom
+                if c.get("rel", "alternate") == "alternate" or not link:
+                    link = c.get("href").strip()
+            elif (c.text or "").strip():                   # RSS
+                link = c.text.strip()
+        link = _urljoin(feed_url, link) if link else ""
+        if not link or not _blog_public_url(link):
+            continue
+        date = _bp_date(text("pubdate") or text("date") or text("published") or text("updated"))
+        body = ""
+        for k in ("encoded", "content", "description", "summary"):
+            for c in kids.get(k, []):
+                if len(c) and c.get("type") == "xhtml":    # Atom の xhtml は中の要素を文字にして使う
+                    raw = "".join(_ET.tostring(x, encoding="unicode") for x in c)
+                else:
+                    raw = c.text or ""
+                if raw.strip():
+                    body = raw
+                    break
+            if body:
+                break
+        image = ""
+        for c in e:
+            ln, tagname = _bp_ln(c.tag), str(c.tag)
+            u = ""
+            if "mrss" in tagname and ln in ("thumbnail", "content"):
+                if ln == "content" and (c.get("medium") not in (None, "image") and not (c.get("type") or "").startswith("image/")):
+                    continue
+                u = c.get("url") or (c.text or "").strip()
+            elif ln == "enclosure" and (c.get("type") or "").startswith("image/"):
+                u = c.get("url") or ""
+            if u:
+                image = _urljoin(link, u.strip())
+                break
+        body_html = _bp_clean(body, link)
+        if not image:
+            m = re.search(r'<img src="([^"]+)"', body_html)
+            if m:
+                image = html.unescape(m.group(1))
+        if image and not _blog_public_url(image):
+            image = ""
+        items.append({"title": title or link, "link": link, "date": date, "html": body_html, "image": image})
+    return src, items
+
+
+# ---------- 取り込み: 画像をこのサイトにコピーする ----------
+_BP_EXTS = (".jpg", ".png", ".gif", ".webp", ".avif")
+_BP_IMG_MAX = 3 * 1024 * 1024        # 1枚の上限 (大きすぎる画像は載せない)
+
+
+def _bp_sniff(d: bytes):
+    """ファイルの先頭の署名で、本当に画像かを確かめる (サーバーの申告は信じない)。画像でなければ None"""
+    if d[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if d[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if d[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if d[:4] == b"RIFF" and d[8:12] == b"WEBP":
+        return ".webp"
+    if d[4:8] == b"ftyp" and d[8:12] in (b"avif", b"avis"):
+        return ".avif"
+    return None
+
+
+def _blog_img_save(url: str, stats: dict):
+    """画像を blog_img に保存して、サイトから見えるパスを返す。取れなければ None"""
+    stem = hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+    for ext in _BP_EXTS:
+        if (BLOG_IMG_DIR / (stem + ext)).is_file():
+            return "blog_img/" + stem + ext
+    try:
+        data, _ = _blog_http_get(url, _BP_IMG_MAX)
+        ext = _bp_sniff(data)
+        if not ext:
+            raise ValueError("画像ではない、または対応していない形式です")
+        BLOG_IMG_DIR.mkdir(exist_ok=True)
+        (BLOG_IMG_DIR / (stem + ext)).write_bytes(data)
+        stats["saved"] += 1
+        return "blog_img/" + stem + ext
+    except Exception as e:
+        stats["failed"].append(f"{url[:70]} ({e})")
+        return None
+
+
+_BLOG_POSTS = None
+
+
+def _blog_posts() -> dict:
+    """設定したフィードから記事を取り込む → {posts:[...], notes:[...]}。取れないフィードは前回のコピーで補う"""
+    global _BLOG_POSTS
+    if _BLOG_POSTS is not None:
+        return _BLOG_POSTS
+    cfg = _blog_cfg()
+    res = {"posts": [], "notes": [], "stats": {"saved": 0, "failed": []}}
+    _BLOG_POSTS = res
+    if not cfg["feeds"]:
+        return res
+    urls = {f["url"] for f in cfg["feeds"]}
+    old = []
+    try:
+        old = json.loads(BLOG_CACHE_FILE.read_text(encoding="utf-8")).get("items", [])
+    except (OSError, ValueError, AttributeError):
+        pass
+    by = {i["link"]: i for i in old if isinstance(i, dict) and i.get("link")}   # 控えには、前に取り込んだ全部を残す
+    for f in cfg["feeds"]:
+        try:
+            data, _ = _blog_http_get(f["url"], 3 * 1024 * 1024)
+            src, items = _blog_parse_feed(data, f["url"])
+        except Exception as e:
+            res["notes"].append(f"{f['url']} を取り込めませんでした ({e}) → 前回のコピーを使います")
+            continue
+        name = src or (_urlparse(f["url"]).hostname or "")
+        if f["label"] == "note":
+            name = f"{name} (note)" if name else f"{f.get('handle', '')} (note)"
+        for it in items:
+            it["feed"], it["source"] = f["url"], name
+            by[it["link"]] = it
+        res["notes"].append(f"{name or f['url']}: {len(items)}件取り込みました")
+    key = lambda i: i.get("date") or ""
+    allp = sorted((i for i in by.values() if i.get("feed") in urls), key=key, reverse=True)   # 表示するのは、いま設定しているフィードの分だけ
+    try:                                                  # 控えを更新 (中身が変わったときだけ書く)。URLの打ち間違いで控えが消えないよう、全部残す
+        keep = sorted(by.values(), key=key, reverse=True)[:300]
+        txt = json.dumps({"items": keep}, ensure_ascii=False, indent=1, sort_keys=True)
+        if not BLOG_CACHE_FILE.is_file() or BLOG_CACHE_FILE.read_text(encoding="utf-8") != txt:
+            BLOG_CACHE_FILE.write_text(txt, encoding="utf-8")
+    except OSError:
+        pass
+    res["posts"] = allp[:cfg["max_posts"]]
+    return res
+
+
+def _bp_render(post: dict, mode: str, used: set, stats: dict) -> str:
+    def local(u: str):
+        if mode == "none":
+            return None
+        if mode == "link":
+            return u
+        p = _blog_img_save(u, stats)
+        if p:
+            used.add(p.split("/", 1)[1])
+        return p
+
+    eye = post.get("image") or ""
+    skip_first = [eye]
+
+    def img(m):
+        u = html.unescape(m.group(1))
+        if skip_first[0] and u == skip_first[0]:          # 見出し画像と同じ画像は、本文では出さない
+            skip_first[0] = ""
+            return ""
+        p = local(u)
+        return (f'<img src="{html.escape(p, quote=True)}" alt="{m.group(2)}" loading="lazy" '
+                'decoding="async" referrerpolicy="no-referrer">') if p else ""
+
+    body = re.sub(r'<img src="([^"]*)" alt="([^"]*)"[^>]*>', img, post.get("html") or "")
+    th = local(eye) if eye else None
+    d = (post.get("date") or "")[:10].replace("-", "/")
+    source = html.escape(post.get("source") or "")
+    title = html.escape(post.get("title") or "")
+    link = html.escape(post.get("link") or "", quote=True)
+    thumb = (f'<img class="bp-th" src="{html.escape(th, quote=True)}" alt="" loading="lazy" '
+             'decoding="async" referrerpolicy="no-referrer">') if th else ""
+    meta = " ・ ".join(x for x in (d, source) if x)
+    return (f'<details class="bp"><summary>{thumb}<span class="bp-main"><span class="bp-title">{title}</span>'
+            f'<span class="bp-meta">{meta}</span></span></summary><div class="bp-body">{body}'
+            f'<p class="bp-src">出典: {source or "元のブログ"}「{title}」 '
+            f'<a href="{link}" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details>')
+
+
+def blog_posts_html() -> str:
+    cfg = _blog_cfg()
+    if not cfg["feeds"]:
+        return ""
+    res = _blog_posts()
+    used: set = set()
+    cards = "".join(_bp_render(p, cfg["images"], used, res["stats"]) for p in res["posts"])
+    if cfg["images"] == "save" and BLOG_IMG_DIR.is_dir():  # 使わなくなった画像を片づける (容量を増やさない)
+        for f in BLOG_IMG_DIR.iterdir():
+            if f.is_file() and f.name not in used:
+                try:
+                    f.unlink()
+                except OSError:
+                    pass
+    if not cards:
+        cards = ('<p class="blog-note">記事をまだ取り込めていません。blog.txt の note / フィード の書き方を確認して、'
+                 'もう一度 python build.py を実行してください。</p>')
+    return f'<div class="bp-list" id="blog-posts">{cards}</div>'
+
+
 def report_blog() -> None:
     c = _blog_cfg()
-    if c["manual"]:
-        what = f"指定した投稿 {len(c['manual'])}件だけ"
-    else:
-        what = f"@{c['name']} の最新{c['limit']}件"
-    print(f"ブログ: {what} / 先読み: {'する' if c['preload'] else 'しない'} ({BLOG_FILE.name} から読み込みました)")
+    if c["name"] or c["manual"]:
+        what = f"指定した投稿 {len(c['manual'])}件だけ" if c["manual"] else f"@{c['name']} の最新{c['limit']}件"
+        print(f"ブログ(X): {what} / 先読み: {'する' if c['preload'] else 'しない'} ({BLOG_FILE.name} から読み込みました)")
+    if c["feeds"]:
+        res = _blog_posts()                                # build_page() で取り込み済み (ここでは結果を表示するだけ)
+        s = res["stats"]
+        print(f"ブログ(記事): {len(c['feeds'])}か所のフィードから {len(res['posts'])}件を表示 / 画像: {c['images']}"
+              + (f" (保存 {s['saved']}枚)" if c["images"] == "save" else ""))
+        for n in res["notes"]:
+            print(f"  ・{n}")
+        for f in s["failed"][:5]:
+            print(f"  ⚠ 画像を取れませんでした: {f}")
     for w in c["warn"]:
         print(f"  ⚠ blog.txt の{w}")
 
@@ -2222,15 +2634,34 @@ BLOG_CSS = """
 #t-blog:checked ~ main .p-blog{position:static;left:auto;top:auto;width:auto;flex:1;overflow-y:auto;visibility:visible;pointer-events:auto}
 #t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
 .blog-note{color:var(--dim);font-size:.85rem;text-align:center;margin:.2rem 0 1rem}
+.blog-sw{display:flex;gap:.5rem;justify-content:center;margin:0 0 1rem}
+.blog-sw button{font:inherit;color:var(--dim);background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:.35rem 1.2rem;cursor:pointer}
+.blog-sw button[aria-pressed=true]{color:var(--ink);border-color:var(--glow)}
+.blog-collapse{height:0;min-height:0;overflow:hidden;visibility:hidden}
 .blog-feed{max-width:520px;margin:0 auto;min-height:50vh;overflow-x:hidden;-webkit-user-select:auto;user-select:auto}
 .blog-feed iframe,.blog-feed .twitter-timeline{max-width:100%!important}
 .blog-item{margin:0 0 1rem}
-.blog-sk{border:1px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 .8rem;background:var(--bg-2)}
+.blog-sk{border:1px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 .8rem;background:var(--bg2)}
 .blog-sk i{display:block;height:.8rem;border-radius:6px;margin:.55rem 0;
   background:linear-gradient(90deg,#1b2358 25%,#2b3470 37%,#1b2358 63%);background-size:400% 100%;animation:blog-sh 1.4s ease infinite}
 .blog-sk i:nth-child(1){width:38%}.blog-sk i:nth-child(2){width:92%}.blog-sk i:nth-child(3){width:70%}
 @keyframes blog-sh{0%{background-position:100% 50%}100%{background-position:0 50%}}
 @media (prefers-reduced-motion:reduce){.blog-sk i{animation:none}}
+.bp-list{max-width:720px;margin:0 auto}
+details.bp{border:1px solid var(--line);border-radius:14px;background:var(--bg2);margin:0 0 .8rem;overflow:hidden}
+details.bp>summary{display:flex;gap:.8rem;align-items:center;padding:.7rem .8rem;cursor:pointer;list-style:none}
+details.bp>summary::-webkit-details-marker{display:none}
+details.bp[open]>summary{border-bottom:1px solid var(--line)}
+.bp-th{width:96px;height:64px;object-fit:cover;border-radius:8px;flex:none;background:#1b2358}
+.bp-main{min-width:0;display:flex;flex-direction:column;gap:.15rem}
+.bp-title{font-weight:700;line-height:1.4;overflow-wrap:anywhere}
+.bp-meta{color:var(--dim);font-size:.8rem}
+.bp-body{padding:.4rem 1rem 1rem;overflow-wrap:anywhere;-webkit-user-select:auto;user-select:auto}
+.bp-body img{max-width:100%;height:auto;border-radius:8px;display:block;margin:.6rem 0}
+.bp-body a{color:var(--glow)}
+.bp-body blockquote{margin:.8rem 0;padding:.1rem .9rem;border-left:3px solid var(--line);color:var(--dim)}
+.bp-body pre{overflow-x:auto}
+.bp-src{color:var(--dim);font-size:.85rem;margin-top:1rem}
 """
 
 BLOG_JS_TEMPLATE = r"""
@@ -2284,10 +2715,13 @@ BLOG_JS_TEMPLATE = r"""
     s.onload = render; s.onerror = showErr;
     document.head.appendChild(s);
   }
-  // 開く / タブに触れたら、まだなら読み込む (先読みが済んでいれば何もしない)
-  const lab = document.querySelector('label[for="t-blog"]');
-  if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, attempt, { passive: true, once: true }));
-  document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') attempt(); });
+  // Xが最初に見える形 (記事の取り込みが無いとき) なら、タブを開く / 触れたときに読み込む
+  if (cfg.xFirst) {
+    const lab = document.querySelector('label[for="t-blog"]');
+    if (lab) ['pointerenter', 'touchstart'].forEach((ev) => lab.addEventListener(ev, attempt, { passive: true, once: true }));
+    document.addEventListener('change', (e) => { if (e.target && e.target.id === 't-blog') attempt(); });
+  }
+  document.addEventListener('blog-show-x', attempt);   // 「X」ボタンを押したとき
   // 先読み: サイトに入って少し落ち着いてから、裏で読み込んでおく
   if (cfg.preload) {
     const kick = () => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(attempt, { timeout: 3000 }) : attempt()), 1200);
@@ -2296,19 +2730,48 @@ BLOG_JS_TEMPLATE = r"""
     else enter.addEventListener('change', () => { if (enter.checked) kick(); }, { once: true });
   }
 })();
+(() => {                                                // 「記事」と「X」の切り替え (両方あるときだけ)
+  const sw = document.getElementById('blog-sw');
+  const posts = document.getElementById('blog-posts');
+  const x = document.getElementById('blog-x');
+  if (!sw || !posts || !x) return;
+  sw.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-show]');
+    if (!b) return;
+    const showX = b.dataset.show === 'x';
+    posts.hidden = showX;
+    x.classList.toggle('blog-collapse', !showX);
+    sw.querySelectorAll('button').forEach((n) => n.setAttribute('aria-pressed', String(n === b)));
+    if (showX) document.dispatchEvent(new Event('blog-show-x'));
+  });
+})();
 """
 
 
 def blog_js() -> str:
     c = _blog_cfg()
-    cfg = {"name": c["name"], "limit": c["limit"], "manual": c["manual"], "timeout": c["timeout"], "preload": c["preload"]}
+    cfg = {"name": c["name"], "limit": c["limit"], "manual": c["manual"], "timeout": c["timeout"],
+           "preload": c["preload"], "xFirst": not c["feeds"]}
     return BLOG_JS_TEMPLATE.replace("__BLOG_CFG__", json.dumps(cfg, ensure_ascii=False))
 
 
 def blog_html() -> str:
-    _blog_cfg()
-    return ('<p class="blog-note" id="blog-msg">Xから取得中… (初回は数秒かかります)</p>'
-            '<div class="blog-feed" id="blog-feed"><div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div></div>')
+    c = _blog_cfg()
+    has_x = bool(c["name"] or c["manual"])
+    has_p = bool(c["feeds"])
+    parts = []
+    if has_x and has_p:
+        parts.append('<div class="blog-sw" id="blog-sw" role="group" aria-label="表示の切り替え">'
+                     '<button type="button" data-show="posts" aria-pressed="true">記事</button>'
+                     '<button type="button" data-show="x" aria-pressed="false">X</button></div>')
+    if has_p:
+        parts.append(blog_posts_html())
+    if has_x:
+        cls = ' class="blog-collapse"' if has_p else ""
+        parts.append(f'<div id="blog-x"{cls}>'
+                     '<p class="blog-note" id="blog-msg">Xから取得中… (初回は数秒かかります)</p>'
+                     '<div class="blog-feed" id="blog-feed"><div class="blog-sk" id="blog-sk"><i></i><i></i><i></i></div></div></div>')
+    return "".join(parts)
 
 
 FUKYOU_CSS = """
