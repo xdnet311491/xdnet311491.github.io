@@ -81,7 +81,8 @@ SIRYOU_REPO_URL = ""                # 空なら origin のアカウントから�
 SIRYOU_PAGES_URL = ""               # 空なら https://アカウント.github.io/osaito-/siryou
 SIRYOU_SUBDIR = "siryou"            # osaito- の中の置き場所 (手元と同じ siryou フォルダ)
 SIRYOU_CLONE = BASE / ".siryou_repo"  # osaito- の写しを置く場所 (自動で作られる。GitHub には上がらない)
-SIRYOU_MIRROR_DELETE = False        # True にすると、手元の siryou から消したファイルを osaito- からも消す (消す操作は取り消せないので、標準は False)
+SIRYOU_MIRROR_DELETE = True         # True: 手元の siryou から消したファイルを osaito- からも消す。False: 消さずに残す
+                                    # (消しても osaito- の過去の記録には残るので、戻せる。記録からも消したいときは python purge_history.py osaito)
 SIRYOU_MAX_BYTES = 95 * 1024 * 1024  # GitHub は 1ファイル100MBまで。これを超えるファイルは送れないので飛ばして知らせる
 SIRYOU_SKIP_SUFFIX = (".tmp", ".part", ".crdownload", ".download")  # ダウンロード途中のファイルは送らない
 SIRYOU_PAGES_LIMIT = 900 * 1024 * 1024  # GitHub Pages は全体で1GBまで。これに近づいたら知らせる
@@ -371,10 +372,10 @@ def mirror_siryou():
             st = f.stat()
         except OSError:
             continue
+        seen.add(rel.as_posix())
         if st.st_size > SIRYOU_MAX_BYTES:
             warn_once(f"big:{rel}", f"⚠ {rel} は {st.st_size / 1048576:.0f}MB あり、GitHub の1ファイル100MBの上限を超えるので送れません。python shrink.py で軽くしてください。")
             continue
-        seen.add(rel.as_posix())
         total += st.st_size
         d = dst_root / rel
         if d.is_file():
@@ -392,11 +393,21 @@ def mirror_siryou():
             continue
         kind.append(rel.as_posix())
     if SIRYOU_MIRROR_DELETE and dst_root.is_dir():
-        for d in sorted(dst_root.rglob("*")):
-            if d.is_file() and d.relative_to(dst_root).as_posix() not in seen:
+        gone = [d for d in sorted(dst_root.rglob("*")) if d.is_file() and d.relative_to(dst_root).as_posix() not in seen]
+        if gone and not seen:
+            # 手元の siryou が空 (ドライブが外れている・フォルダを入れ替え中など) のときに、全部消してしまわないため
+            warn_once("empty-local", "⚠ 手元の siryou にファイルが1つもないので、osaito- からは何も消しません (間違いで全部消えるのを防ぐため)。")
+        else:
+            for d in gone:
                 try:
                     d.unlink()
                     log(f"手元から無くなったので osaito- からも消します: {d.relative_to(dst_root).as_posix()}")
+                except OSError:
+                    pass
+            for d in sorted(dst_root.rglob("*"), reverse=True):   # 空になったフォルダも片付ける
+                try:
+                    if d.is_dir() and not any(d.iterdir()):
+                        d.rmdir()
                 except OSError:
                     pass
     if total > SIRYOU_PAGES_LIMIT:
