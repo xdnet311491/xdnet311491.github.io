@@ -4,7 +4,7 @@
 
 // ---------- ① 他のブログの記事を取り込む (省略OK) ----------
 // noteのユーザー名 (https://note.com/ユーザー名 の部分)。複数書いてもOK
-// note: xdnet311491
+note: xdnet311491
 // note以外のブログは、RSS/Atom のURLを書きます (はてなブログ・WordPress・Zenn・Qiita など)
 // フィード: https://example.com/feed
 // 全体で最新の何件まで載せるか (1〜50)
