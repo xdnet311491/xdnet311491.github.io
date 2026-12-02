@@ -12,7 +12,7 @@
   make_op.py      ... siryou/logo.png から siryou/op.mp4 (入場アニメ) を作る。必要なときだけ実行
   index.html      ← build.py が自動で作る(手で編集しない)
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
-  closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンがGitHub上に作る (手で触らない・build.pyは消さない)
+  closed.json     ← 以前のボタンが作ったもの。リポジトリに残っていて中が {"closed": true} だと閉鎖扱いになるので、不要なら消す
 
 使い方:
   python build.py
@@ -21,7 +21,6 @@
 """
 
 import hashlib
-import hmac
 import html
 import json
 import re
@@ -36,8 +35,8 @@ OUTPUT = BASE / "index.html"
 VERSION_FILE = BASE / "version.json"
 
 # True にして build.py を実行すると、入場前の画面に「現在閉鎖中です」と出て、はい/いいえが押せなくなる (サイト閉鎖)。
-# ※ 開発者機能の「サイトを閉鎖する」ボタンは、これとは別に closed.json を書き換えます (どちらかが閉鎖なら閉鎖)。
-# ※ build.py を実行しても closed.json は消えません
+# ※ 閉鎖中でも、入場画面の左端の「管理者」から dev_password.txt のパスワードを入れると、その人だけ入れます (トークンは不要)。
+# ※ 一般の方への開放は、False に戻して build.py を実行 → push します。
 SITE_CLOSED = False
 
 SITE_TITLE = "xdnet311491/internet archive☆"
@@ -216,7 +215,6 @@ OP_MOTION_OFFSET = 0.0
 # ======================================================================
 SITE_DATA_FILE = BASE / "site_data.json"
 HOME_FILE = BASE / "home.txt"
-DEV_TOKEN_FILE = BASE / "dev_token.txt"          # GitHubトークン (.gitignore に入る)。パスワードで暗号化してページに入れる
 DEV_PASSWORD_FILE = BASE / "dev_password.txt"   # .gitignore に入る = GitHubには上がらない
 
 HOME_DEFAULT = (
@@ -3091,40 +3089,7 @@ def dev_cfg():
     if not pw:
         return None
     h = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), DEV_SALT.encode("utf-8"), DEV_ITER, dklen=32).hex()
-    cfg = {"salt": DEV_SALT, "iter": DEV_ITER, "hash": h}
-    tok = _dev_tok_box(pw)
-    if tok:
-        cfg["tok"] = tok
-    return cfg
-
-
-DEV_TOK_SALT = "osaito-tok-v1"
-
-
-def c_has_tok() -> bool:
-    c = dev_cfg()
-    return bool(c and c.get("tok"))
-
-
-def _dev_tok_box(pw: str):
-    """dev_token.txt の1行目 (GitHubトークン) を、パスワードから作った鍵で暗号化して返す。
-    標準ライブラリだけで動くように、鍵ストリーム (HMAC-SHA256) + 改ざん検出 (HMAC) の方式にしています。
-    中身が同じなら毎回同じ結果になる (無駄なコミットが増えない)。
-    ※ 鍵はパスワードだけで決まるので、パスワードが弱いと、公開ページから総当たりで開けられてしまいます。"""
-    try:
-        token = DEV_TOKEN_FILE.read_text(encoding="utf-8-sig").splitlines()[0].strip()
-    except (OSError, IndexError):
-        return None
-    if not token:
-        return None
-    km = hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), DEV_TOK_SALT.encode("utf-8"), DEV_ITER, dklen=64)
-    enc_key, mac_key = km[:32], km[32:]
-    data = token.encode("utf-8")
-    iv = hashlib.sha256(b"iv" + DEV_TOK_SALT.encode("utf-8") + data).digest()[:16]
-    ks = b"".join(hmac.new(enc_key, iv + i.to_bytes(4, "big"), "sha256").digest() for i in range(len(data) // 32 + 1))
-    ct = bytes(a ^ b for a, b in zip(data, ks))
-    tag = hmac.new(mac_key, iv + ct, "sha256").hexdigest()
-    return {"salt": DEV_TOK_SALT, "iv": iv.hex(), "ct": ct.hex(), "tag": tag}
+    return {"salt": DEV_SALT, "iter": DEV_ITER, "hash": h}
 
 
 DEV_CSS = """
@@ -3260,7 +3225,7 @@ DEV_JS = r"""
     return used;
   }
 
-  const SECRET = /(^|\/)(dev_password\.txt|dev_token\.txt|env\.txt|\.env)$/i;
+  const SECRET = /(^|\/)(dev_password\.txt|env\.txt|\.env)$/i;
   const JUNK = /(^|\/)(__pycache__|\.shrink_tmp|siryou_original|\.siryou_repo|blog_img)(\/|$)|(^|\/)(\.shrink_done\.json|blog_feed_cache\.json|\.DS_Store|Thumbs\.db|desktop\.ini)$|\.pyc$/i;
   const VIDEO = /\.(mp4|webm|m4v|mov)$/i, AUDIO = /\.(mp3|m4a|ogg|opus)$/i, IMAGE = /\.(jpe?g|png)$/i;
   const ANIM = /\.(gif|webp|apng)$/i, NOSHRINK = /\.(wav|flac|aiff?|bmp|tiff?|mkv|avi|wmv)$/i;
@@ -3477,108 +3442,6 @@ DEV_JS = r"""
   }
   on('dev-repos', runRepos);
 
-  // ---------- サイトの閉鎖 / 開放 (リポジトリの closed.json を書き換える) ----------
-  // GitHub Pages には自分のサーバーが無いので、「閉鎖中」の印は GitHub 上の closed.json に書きます。
-  // 書き換えには GitHub のトークン (fine-grained / このリポジトリの Contents: Read and write) が要ります。
-  // 反映は GitHub Pages の公開待ちで1〜2分かかります。build.py を実行しても closed.json は消えません。
-  const closeBtn = document.getElementById('dev-close'), closeT = document.getElementById('dev-close-t');
-  const closeSt = document.getElementById('dev-close-st'), tokEl = document.getElementById('dev-gh-token');
-  const TKEY = 'osaito-gh-token';
-  let siteClosed = false, closeBusy = false;
-  try { if (tokEl && !cfg.tok) tokEl.value = sessionStorage.getItem(TKEY) || ''; } catch (e) { /* ok */ }
-
-  function repoFull() {
-    const m0 = info && info.repos && info.repos.find((r) => r.role === 'main');
-    if (m0) return m0.full;
-    const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
-    if (!m) return '';
-    const seg = location.pathname.split('/').filter(Boolean)[0];
-    return m[1] + '/' + (seg && !/\.html?$/i.test(seg) ? seg : m[1] + '.github.io');
-  }
-  function showClosed(c) {
-    siteClosed = c;
-    if (closeBtn) { closeBtn.textContent = c ? '開放' : '閉鎖'; closeBtn.setAttribute('aria-pressed', String(c)); }
-    if (closeT) closeT.textContent = c ? 'サイトを開放する' : 'サイトを閉鎖する';
-    if (closeSt) closeSt.textContent = c ? '現在: 閉鎖中 (一般の方は入れません)' : '現在: 公開中';
-  }
-  async function refreshClosed() {
-    if (!closeBtn) return;
-    try {
-      const r = await fetch('closed.json?t=' + Date.now(), { cache: 'no-store' });
-      let c = false;
-      if (r.ok) { const j = await r.json(); c = !!(j && j.closed); } else if (r.status !== 404) throw new Error('http ' + r.status);
-      showClosed(c);
-    } catch (e) { if (closeSt) closeSt.textContent = '状態を確認できませんでした (file:// で開いていると確認できません)。'; }
-  }
-  function ghError(status) {
-    if (status === 401) return 'トークンが違うか、期限切れです。';
-    if (status === 403 || status === 404) return 'このリポジトリに書けません。トークンの権限 (Contents: Read and write) とリポジトリ名を確認してください。';
-    if (status === 409 || status === 422) return '他の変更とぶつかりました。もう一度押してください。';
-    return 'GitHubに書けませんでした (' + status + ')。';
-  }
-  const unhex = (s) => Uint8Array.from((s.match(/../g) || []).map((x) => parseInt(x, 16)));
-  async function openToken(p) {
-    try {
-      const t = cfg.tok, enc = new TextEncoder(), iv = unhex(t.iv), ct = unhex(t.ct);
-      const k = await crypto.subtle.importKey('raw', enc.encode(p), 'PBKDF2', false, ['deriveBits']);
-      const km = new Uint8Array(await crypto.subtle.deriveBits(
-        { name: 'PBKDF2', salt: enc.encode(t.salt), iterations: cfg.iter, hash: 'SHA-256' }, k, 512));
-      const hk = (raw) => crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-      const cat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
-      const macKey = await hk(km.slice(32)), encKey = await hk(km.slice(0, 32));
-      const tag = hex(await crypto.subtle.sign('HMAC', macKey, cat(iv, ct)));
-      if (tag !== t.tag) return null;   // パスワードが違う
-      const out = new Uint8Array(ct.length);
-      for (let i = 0; i * 32 < ct.length; i++) {
-        const c = new Uint8Array(4); new DataView(c.buffer).setUint32(0, i);
-        const ks = new Uint8Array(await crypto.subtle.sign('HMAC', encKey, cat(iv, c)));
-        for (let j = 0; j < 32 && i * 32 + j < ct.length; j++) out[i * 32 + j] = ct[i * 32 + j] ^ ks[j];
-      }
-      return new TextDecoder().decode(out);
-    } catch (e) { return null; }
-  }
-  async function writeClosed(want) {
-    const repo = repoFull();
-    if (!repo) throw new Error('リポジトリを特定できません (build.py の DEV_REPO_MAIN に「ユーザー名/リポジトリ名」を書いてください)。');
-    let tok;
-    if (cfg.tok) {
-      // パスワードだけで開放できる方式: ページに入っている暗号化済みトークンを、パスワードで開く
-      const pv = tokEl ? tokEl.value : '';
-      if (!pv) throw new Error('パスワードを入力してください。');
-      tok = await openToken(pv);
-      if (!tok) { await new Promise((r) => setTimeout(r, 1000)); throw new Error('パスワードが違います。'); }
-    } else {
-      tok = (tokEl && tokEl.value || '').trim();
-      if (!tok) throw new Error('GitHubトークンを入力してください。');
-    }
-    const api = 'https://api.github.com/repos/' + repo + '/contents/closed.json';
-    const hd = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok, 'X-GitHub-Api-Version': '2022-11-28' };
-    let sha;
-    const g = await fetch(api, { headers: hd, cache: 'no-store' });
-    if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error(ghError(g.status));
-    const body = { message: want ? 'サイトを閉鎖' : 'サイトを開放', content: btoa(JSON.stringify({ closed: want }) + '\n') };
-    if (sha) body.sha = sha;
-    const p = await fetch(api, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
-    if (!p.ok) throw new Error(ghError(p.status));
-    if (!cfg.tok) { try { sessionStorage.setItem(TKEY, tok); } catch (e) { /* 保存できない環境 */ } }
-  }
-  if (closeBtn) {
-    closeBtn.addEventListener('click', async () => {
-      if (closeBusy) return;
-      const want = !siteClosed;
-      if (want && !window.confirm('サイトを閉鎖します。一般の方は入場できなくなります (管理者は入れます)。よろしいですか?')) return;
-      closeBusy = true; closeBtn.disabled = true;
-      if (msg2) msg2.textContent = 'GitHubに書いています…';
-      try {
-        await writeClosed(want);
-        showClosed(want);
-        if (msg2) msg2.textContent = (want ? '閉鎖しました。' : '開放しました。') + 'GitHub Pages に反映されるまで1〜2分かかります。'
-          + '手元のフォルダからpushする前に、一度 git pull してください (closed.json が増減したため)。';
-      } catch (e) { if (msg2) msg2.textContent = e.message || '失敗しました。'; }
-      closeBusy = false; closeBtn.disabled = false;
-    });
-    refreshClosed();
-  }
   on('dev-reset', () => {
     if (!window.confirm('この端末に保存した設定 (曲・壁紙・透明度・音量など) をすべて消します。よろしいですか?')) return;
     try {
@@ -3591,9 +3454,7 @@ DEV_JS = r"""
 
 
 def dev_panel_html() -> str:
-    c = dev_cfg()
-    tok_ph = "パスワード (閉鎖・開放のときだけ入力)" if (c and c.get("tok")) else "GitHubトークン (閉鎖・開放のときだけ必要)"
-    if c:
+    if dev_cfg():
         lock_inner = (
             '<p class="s-hint">パスワードを入力してください。</p>'
             '<div class="dev-row"><input type="password" id="dev-pw" class="dev-pw" autocomplete="off" '
@@ -3615,13 +3476,6 @@ def dev_panel_html() -> str:
         '<button type="button" class="tgl" id="dev-recount">解除</button></div>'
         '<div class="sw"><span class="sw-t">保存した設定をすべて消す</span>'
         '<button type="button" class="tgl" id="dev-reset">消す</button></div>'
-        '<div class="sw"><span class="sw-t" id="dev-close-t">サイトを閉鎖する</span>'
-        '<button type="button" class="tgl" id="dev-close" aria-pressed="false">閉鎖</button></div>'
-        '<p class="s-hint" id="dev-close-st" role="status">状態を確認しています…</p>'
-        '<div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" '
-        f'spellcheck="false" placeholder="{tok_ph}" aria-label="{tok_ph}"></div>'
-        '<p class="s-hint">閉鎖すると、一般の方は入場画面で「現在閉鎖中です」と出て入れません。管理者は入場画面の左端の「管理者」から入れます。'
-        'もう一度押すと開放されます。パスワード/トークンは保存しません。</p>'
         '<div class="sw"><span class="sw-t">ロックする</span>'
         '<button type="button" class="tgl" id="dev-relock">ロック</button></div>'
         '<p class="s-msg" id="dev-msg2" role="status"></p></div>'
@@ -3681,7 +3535,7 @@ def ensure_gitignore() -> None:
     try:
         raw = p.read_bytes() if p.is_file() else b""
         have = {x.strip() for x in raw.decode("utf-8-sig", errors="replace").splitlines()}
-        add = [x for x in ("dev_password.txt", "dev_token.txt", "blog_img/", "blog_feed_cache.json") if x not in have]
+        add = [x for x in ("dev_password.txt", "blog_img/", "blog_feed_cache.json") if x not in have]
         if not add:
             return
         nl = b"\r\n" if b"\r\n" in raw else b"\n"
@@ -3699,7 +3553,6 @@ def report_site() -> None:
         print("合計閲覧者数: 無効 (site_data.json の visitor_counter の enabled で切り替え)")
     if dev_cfg():
         print("開発者機能: パスワードあり (dev_password.txt)")
-        print("  閉鎖/開放: " + ("パスワードだけで操作できます (dev_token.txt を暗号化して埋め込み済み)" if c_has_tok() else "dev_token.txt が無いので、GitHubトークンの入力が必要です"))
     else:
         print("開発者機能: パスワード未設定のため入れません。dev_password.txt を作って1行目にパスワードを書くと使えます")
 
