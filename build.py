@@ -12,6 +12,7 @@
   make_op.py      ... siryou/logo.png から siryou/op.mp4 (入場アニメ) を作る。必要なときだけ実行
   index.html      ← build.py が自動で作る(手で編集しない)
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
+  closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンがGitHub上に作る (手で触らない・build.pyは消さない)
 
 使い方:
   python build.py
@@ -34,7 +35,8 @@ OUTPUT = BASE / "index.html"
 VERSION_FILE = BASE / "version.json"
 
 # True にして build.py を実行すると、入場前の画面に「現在閉鎖中です」と出て、はい/いいえが押せなくなる (サイト閉鎖)。
-# ※ のちほど開発者機能から切り替えられるようにする予定。それまではここを手で書き換える
+# ※ 開発者機能の「サイトを閉鎖する」ボタンは、これとは別に closed.json を書き換えます (どちらかが閉鎖なら閉鎖)。
+# ※ build.py を実行しても closed.json は消えません
 SITE_CLOSED = False
 
 SITE_TITLE = "xdnet311491/internet archive☆"
@@ -827,14 +829,14 @@ html.perm-on .perm{display:flex}
   6%{opacity:1}
   62%{opacity:1;transform:translate(0,0) rotate(-6deg)}
   100%{opacity:1;transform:none}}
-.perm-in{position:relative;z-index:2;width:min(46rem,62%);margin-left:clamp(1.5rem,7vw,6.5rem);margin-top:clamp(1.5rem,8vh,5rem);text-align:left}
+.perm-in{position:relative;z-index:2;width:min(46rem,62%);margin-left:clamp(1.4rem,4vw,3.6rem);margin-top:clamp(1.5rem,8vh,5rem);text-align:left}
 /* 文字は左から右へ流れるように現れる。INFORMATION → 見出し → 説明 → ボタン の順に、上から下へ少しずつ遅らせる */
 .perm-in > *{opacity:0;clip-path:inset(-30px 100% -30px -30px)}
-.perm.go .perm-in > *{animation:perm-wipe .9s ease-out both}
-.perm.go .perm-in > :nth-child(1){animation-delay:.3s}
-.perm.go .perm-in > :nth-child(2){animation-delay:.85s}
-.perm.go .perm-in > :nth-child(3){animation-delay:1.4s}
-.perm.go .perm-in > :nth-child(4){animation-delay:1.95s}
+.perm.go .perm-in > *{animation:perm-wipe .5s cubic-bezier(.22,.8,.3,1) both}
+.perm.go .perm-in > :nth-child(1){animation-delay:.15s}
+.perm.go .perm-in > :nth-child(2){animation-delay:.4s}
+.perm.go .perm-in > :nth-child(3){animation-delay:.65s}
+.perm.go .perm-in > :nth-child(4){animation-delay:.9s}
 @keyframes perm-wipe{0%{opacity:0;clip-path:inset(-30px 100% -30px -30px)}12%{opacity:1}100%{opacity:1;clip-path:inset(-30px -30px -30px -30px)}}
 .perm-k{margin:0 0 .8rem;color:var(--glow);font-size:1.15rem;font-weight:700;letter-spacing:.5em}
 .perm-t{margin:0;font-size:clamp(1.6rem,4.8vw,3.3rem);font-weight:900;letter-spacing:.04em;line-height:1.4;text-wrap:balance;
@@ -844,6 +846,23 @@ html.perm-on .perm{display:flex}
 /* サーバーに入れないとき・閉鎖中: ボタンは押せない (⛔ マーク付き) */
 .perm-st{margin:1rem 0 0;color:#ffd0d0;font-size:.95rem;letter-spacing:.06em;text-shadow:0 1px 8px rgba(0,0,0,.85)}
 .perm-st[hidden]{display:none}
+/* 左端の「管理者」タブ (閉鎖中だけ出る)。押すとパスワード欄が右に開く。文章の左端 (.perm-in) と縦の線をそろえてある */
+.perm-adm{position:absolute;left:0;bottom:clamp(1.2rem,7vh,3.5rem);z-index:3;display:flex;align-items:stretch}
+.perm-adm[hidden],.perm-adm-box[hidden]{display:none}
+.perm-adm-k{appearance:none;font:inherit;cursor:pointer;border:1px solid var(--line);border-left:0;border-radius:0 12px 12px 0;
+  padding:.7rem .55rem;background:rgba(10,14,42,.82);color:var(--dim);font-weight:700;font-size:.8rem;letter-spacing:.3em;
+  writing-mode:vertical-rl;text-shadow:0 1px 6px rgba(0,0,0,.8);transition:color .2s,border-color .2s}
+.perm-adm-k:hover,.perm-adm-k[aria-expanded=true]{color:var(--ink);border-color:var(--glow)}
+.perm-adm-k:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.perm-adm-box{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;max-width:min(20rem,70vw);margin-left:.6rem;padding:.6rem .7rem;
+  border:1px solid var(--line);border-radius:12px;background:rgba(10,14,42,.88)}
+.perm-adm-box input{flex:1;min-width:0;font:inherit;font-size:.95rem;padding:.45rem .7rem;color:var(--ink);
+  border:1px solid var(--line);border-radius:10px;background:rgba(3,5,14,.7);-webkit-user-select:text;user-select:text}
+.perm-adm-box input:focus{outline:2px solid var(--gold);outline-offset:1px}
+.perm-adm-box button{font:inherit;cursor:pointer;border:1px solid var(--glow);border-radius:999px;padding:.3rem .9rem;
+  background:transparent;color:var(--glow);font-weight:900;letter-spacing:.1em}
+.perm-adm-box button:disabled{opacity:.5;cursor:wait}
+.perm-adm-msg{flex-basis:100%;margin:0;min-height:1.2em;font-size:.8rem;color:#ffd0d0}
 .pb{position:relative;appearance:none;border:0;font:inherit;cursor:pointer;min-width:9.5rem;padding:.8rem 1.8rem;
   display:flex;flex-direction:column;align-items:center;line-height:1.25;
   clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%);
@@ -1080,6 +1099,14 @@ def perm_html_build() -> str:
       <button type="button" class="pb no" data-perm="no"><span>いいえ</span><small>NO</small></button>
     </div>
     <p class="perm-st" id="perm-st" role="status" hidden></p>
+  </div>
+  <div class="perm-adm" hidden>
+    <button type="button" class="perm-adm-k" aria-expanded="false" aria-controls="perm-adm-box">管理者</button>
+    <div class="perm-adm-box" id="perm-adm-box" hidden>
+      <input type="password" id="perm-adm-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="管理者用パスワード" placeholder="管理者用パスワード">
+      <button type="button" id="perm-adm-go">入る</button>
+      <p class="perm-adm-msg" id="perm-adm-msg" role="status"></p>
+    </div>
   </div>
   <script>(function(){{var p=document.currentScript.parentNode,done=false;
     function go(){{if(!done){{done=true;p.classList.add('go');cycle()}}}}
@@ -1607,13 +1634,17 @@ SOUND_JS = r"""
       else if (b && !b.el.paused && musicOn && enter && enter.checked) fade(b, mainVol, 0.05);
     });
 
-    // ---- サーバー確認: version.json を読めるか / 閉鎖中か を見て、はい・いいえを押せるか決める ----
+    // ---- サーバー確認: 読めるか / 閉鎖中か を見て、はい・いいえを押せるか決める ----
     // ・確認中 / 読めない / 閉鎖中 → ボタンは押せない (⛔)。読めるようになったら自動で押せる (5秒ごとに見直す)
-    // ・閉鎖中は version.json の \"closed\": true で判定 (build.py の SITE_CLOSED。のちほど開発者機能から切り替え予定)
+    // ・閉鎖中の判定: version.json の "closed": true (build.py の SITE_CLOSED) か、closed.json の "closed": true (開発者機能のボタン)
+    // ・閉鎖中は、左端の「管理者」から管理者用パスワード (開発者機能と同じ dev_password.txt) を入れると、その人だけ入れる
     // ・index.html を file:// で直接開いたときは、確認せず押せる
     function gateServer(permEl, yes, no) {
       const h2 = permEl.querySelector('.perm-t'), sub = permEl.querySelector('.perm-s'), st = permEl.querySelector('.perm-st');
+      const adm = permEl.querySelector('.perm-adm');
       const orig = { h: h2 ? h2.textContent : '', s: sub ? sub.textContent : '' };
+      const SKEY = 'osaito-dev-ok';
+      let isAdmin = false;
       const set = (ok, head, subText, note) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
@@ -1621,22 +1652,44 @@ SOUND_JS = r"""
         if (sub) sub.textContent = subText;
         if (st) { st.hidden = !note; st.textContent = note || ''; }
       };
+      const devCfg = () => { try { return JSON.parse(document.getElementById('dev-cfg').textContent); } catch (e) { return null; } };
+      const sessionAdmin = () => { const c = devCfg(); try { return !!c && sessionStorage.getItem(SKEY) === c.hash; } catch (e) { return false; } };
+      const admitted = () => {
+        isAdmin = true;
+        clearTimeout(timer);
+        if (adm) adm.hidden = true;
+        set(true, orig.h, orig.s, '管理者として入場できます (一般の方は閉鎖中です)');
+        if (yes) yes.focus({ preventScroll: true });
+      };
+      // 404 (ファイルなし) は「閉鎖していない」。それ以外で読めないときはエラー扱い
+      const readClosed = async (url, ctl, optional) => {
+        const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
+        if (optional && r.status === 404) return false;
+        if (!r.ok) throw new Error('http ' + r.status);
+        const j = await r.json();
+        return !!(j && j.closed);
+      };
       if (location.protocol === 'file:') { if (yes) yes.focus({ preventScroll: true }); return; }
       set(false, orig.h, orig.s, '⛔ サーバーに接続しています…');
       let timer = null;
       const check = async () => {
         clearTimeout(timer);
-        if (decided) return;
+        if (decided || isAdmin) return;
         try {
           const ctl = new AbortController();
           const to = setTimeout(() => ctl.abort(), 6000);
-          const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
-          clearTimeout(to);
-          if (!r.ok) throw new Error('http ' + r.status);
-          const j = await r.json();
-          if (j && j.closed) {
+          let closed;
+          try {
+            const a = await readClosed('version.json', ctl, false);
+            const b = await readClosed('closed.json', ctl, true);
+            closed = a || b;
+          } finally { clearTimeout(to); }
+          if (closed) {
+            if (sessionAdmin()) { admitted(); return; }
             set(false, '現在閉鎖中です', '開放後にお越しください', '');
+            if (adm) adm.hidden = false;
           } else {
+            if (adm) adm.hidden = true;
             set(true, orig.h, orig.s, '');
             if (yes) yes.focus({ preventScroll: true });
             return;  // 入れるとわかったら、見直しは終わり
@@ -1646,6 +1699,45 @@ SOUND_JS = r"""
         }
         timer = setTimeout(check, 5000);
       };
+
+      // ---- 左端の「管理者」: パスワード確認 (開発者機能と同じ鍵) ----
+      if (adm) {
+        const key = adm.querySelector('.perm-adm-k'), box = adm.querySelector('.perm-adm-box');
+        const pw = adm.querySelector('#perm-adm-pw'), go = adm.querySelector('#perm-adm-go'), msg = adm.querySelector('#perm-adm-msg');
+        key.addEventListener('click', () => {
+          box.hidden = !box.hidden;
+          key.setAttribute('aria-expanded', String(!box.hidden));
+          if (!box.hidden) pw.focus({ preventScroll: true });
+        });
+        const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+        let busy = false, fails = 0;
+        const tryAdmin = async () => {
+          if (busy) return;
+          const c = devCfg();
+          if (!c) { msg.textContent = '管理者用パスワードが設定されていません (dev_password.txt)。'; return; }
+          if (!pw.value) { msg.textContent = 'パスワードを入力してください。'; return; }
+          if (!(window.crypto && crypto.subtle)) { msg.textContent = 'この環境では使えません (https で開いてください)。'; return; }
+          busy = true; go.disabled = true; msg.textContent = '確認しています…';
+          try {
+            const enc = new TextEncoder();
+            const k = await crypto.subtle.importKey('raw', enc.encode(pw.value), 'PBKDF2', false, ['deriveBits']);
+            const h = hex(await crypto.subtle.deriveBits(
+              { name: 'PBKDF2', salt: enc.encode(c.salt), iterations: c.iter, hash: 'SHA-256' }, k, 256));
+            if (h === c.hash) {
+              pw.value = ''; msg.textContent = ''; fails = 0;
+              try { sessionStorage.setItem(SKEY, c.hash); } catch (e) { /* 保存できない環境 */ }
+              admitted();
+            } else {
+              fails++;
+              await new Promise((r) => setTimeout(r, Math.min(3000, 500 * fails)));   // 連打して試せないように、少し待たせる
+              msg.textContent = 'パスワードが違います。';
+            }
+          } catch (e) { msg.textContent = '確認できませんでした。'; }
+          busy = false; go.disabled = false;
+        };
+        go.addEventListener('click', tryAdmin);
+        pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tryAdmin(); } });
+      }
       window.addEventListener('online', check);
       check();
     }
@@ -3349,6 +3441,79 @@ DEV_JS = r"""
     repoBusy = false;
   }
   on('dev-repos', runRepos);
+
+  // ---------- サイトの閉鎖 / 開放 (リポジトリの closed.json を書き換える) ----------
+  // GitHub Pages には自分のサーバーが無いので、「閉鎖中」の印は GitHub 上の closed.json に書きます。
+  // 書き換えには GitHub のトークン (fine-grained / このリポジトリの Contents: Read and write) が要ります。
+  // 反映は GitHub Pages の公開待ちで1〜2分かかります。build.py を実行しても closed.json は消えません。
+  const closeBtn = document.getElementById('dev-close'), closeT = document.getElementById('dev-close-t');
+  const closeSt = document.getElementById('dev-close-st'), tokEl = document.getElementById('dev-gh-token');
+  const TKEY = 'osaito-gh-token';
+  let siteClosed = false, closeBusy = false;
+  try { if (tokEl) tokEl.value = sessionStorage.getItem(TKEY) || ''; } catch (e) { /* ok */ }
+
+  function repoFull() {
+    const m0 = info && info.repos && info.repos.find((r) => r.role === 'main');
+    if (m0) return m0.full;
+    const m = location.hostname.match(/^([^.]+)\.github\.io$/i);
+    if (!m) return '';
+    const seg = location.pathname.split('/').filter(Boolean)[0];
+    return m[1] + '/' + (seg && !/\.html?$/i.test(seg) ? seg : m[1] + '.github.io');
+  }
+  function showClosed(c) {
+    siteClosed = c;
+    if (closeBtn) { closeBtn.textContent = c ? '開放' : '閉鎖'; closeBtn.setAttribute('aria-pressed', String(c)); }
+    if (closeT) closeT.textContent = c ? 'サイトを開放する' : 'サイトを閉鎖する';
+    if (closeSt) closeSt.textContent = c ? '現在: 閉鎖中 (一般の方は入れません)' : '現在: 公開中';
+  }
+  async function refreshClosed() {
+    if (!closeBtn) return;
+    try {
+      const r = await fetch('closed.json?t=' + Date.now(), { cache: 'no-store' });
+      let c = false;
+      if (r.ok) { const j = await r.json(); c = !!(j && j.closed); } else if (r.status !== 404) throw new Error('http ' + r.status);
+      showClosed(c);
+    } catch (e) { if (closeSt) closeSt.textContent = '状態を確認できませんでした (file:// で開いていると確認できません)。'; }
+  }
+  function ghError(status) {
+    if (status === 401) return 'トークンが違うか、期限切れです。';
+    if (status === 403 || status === 404) return 'このリポジトリに書けません。トークンの権限 (Contents: Read and write) とリポジトリ名を確認してください。';
+    if (status === 409 || status === 422) return '他の変更とぶつかりました。もう一度押してください。';
+    return 'GitHubに書けませんでした (' + status + ')。';
+  }
+  async function writeClosed(want) {
+    const repo = repoFull();
+    if (!repo) throw new Error('リポジトリを特定できません (build.py の DEV_REPO_MAIN に「ユーザー名/リポジトリ名」を書いてください)。');
+    const tok = (tokEl && tokEl.value || '').trim();
+    if (!tok) throw new Error('GitHubトークンを入力してください。');
+    const api = 'https://api.github.com/repos/' + repo + '/contents/closed.json';
+    const hd = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok, 'X-GitHub-Api-Version': '2022-11-28' };
+    let sha;
+    const g = await fetch(api, { headers: hd, cache: 'no-store' });
+    if (g.ok) sha = (await g.json()).sha; else if (g.status !== 404) throw new Error(ghError(g.status));
+    const body = { message: want ? 'サイトを閉鎖' : 'サイトを開放', content: btoa(JSON.stringify({ closed: want }) + '\n') };
+    if (sha) body.sha = sha;
+    const p = await fetch(api, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
+    if (!p.ok) throw new Error(ghError(p.status));
+    try { sessionStorage.setItem(TKEY, tok); } catch (e) { /* 保存できない環境 */ }
+  }
+  if (closeBtn) {
+    closeBtn.addEventListener('click', async () => {
+      if (closeBusy) return;
+      const want = !siteClosed;
+      if (want && !window.confirm('サイトを閉鎖します。一般の方は入場できなくなります (管理者は入れます)。よろしいですか?')) return;
+      closeBusy = true; closeBtn.disabled = true;
+      if (msg2) msg2.textContent = 'GitHubに書いています…';
+      try {
+        await writeClosed(want);
+        showClosed(want);
+        if (msg2) msg2.textContent = (want ? '閉鎖しました。' : '開放しました。') + 'GitHub Pages に反映されるまで1〜2分かかります。'
+          + '手元のフォルダからpushする前に、一度 git pull してください (closed.json が増減したため)。';
+      } catch (e) { if (msg2) msg2.textContent = e.message || '失敗しました。'; }
+      closeBusy = false; closeBtn.disabled = false;
+    });
+    refreshClosed();
+  }
   on('dev-reset', () => {
     if (!window.confirm('この端末に保存した設定 (曲・壁紙・透明度・音量など) をすべて消します。よろしいですか?')) return;
     try {
@@ -3383,6 +3548,13 @@ def dev_panel_html() -> str:
         '<button type="button" class="tgl" id="dev-recount">解除</button></div>'
         '<div class="sw"><span class="sw-t">保存した設定をすべて消す</span>'
         '<button type="button" class="tgl" id="dev-reset">消す</button></div>'
+        '<div class="sw"><span class="sw-t" id="dev-close-t">サイトを閉鎖する</span>'
+        '<button type="button" class="tgl" id="dev-close" aria-pressed="false">閉鎖</button></div>'
+        '<p class="s-hint" id="dev-close-st" role="status">状態を確認しています…</p>'
+        '<div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" '
+        'spellcheck="false" placeholder="GitHubトークン (閉鎖・開放のときだけ必要)" aria-label="GitHubトークン"></div>'
+        '<p class="s-hint">閉鎖すると、一般の方は入場画面で「現在閉鎖中です」と出て入れません。管理者は入場画面の左端の「管理者」から入れます。'
+        'もう一度押すと開放されます。トークンはこのタブを閉じると消えます (保存しません)。</p>'
         '<div class="sw"><span class="sw-t">ロックする</span>'
         '<button type="button" class="tgl" id="dev-relock">ロック</button></div>'
         '<p class="s-msg" id="dev-msg2" role="status"></p></div>'
