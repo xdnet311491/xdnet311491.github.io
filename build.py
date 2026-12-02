@@ -2900,6 +2900,10 @@ main input[type=password]{pointer-events:auto}
 .rp-is b{display:block}
 .rp-is span{display:block;color:var(--dim);font-size:.85rem;margin-top:.15rem}
 .rp-note{color:var(--dim);font-size:.8rem}
+.rp-ta{display:block;width:100%;min-height:15rem;box-sizing:border-box;font:inherit;font-size:.85rem;line-height:1.6;padding:.6rem .8rem;
+  color:var(--ink);border:1px solid var(--line);border-radius:12px;background:rgba(10,14,42,.85);resize:vertical;
+  -webkit-user-select:text;user-select:text}
+.rp-ta:focus{outline:2px solid var(--gold);outline-offset:2px}
 """
 
 DEV_JS = r"""
@@ -3007,7 +3011,7 @@ DEV_JS = r"""
     const files = tree.filter((x) => x.type === 'blob').map((x) => ({ p: x.path, s: x.size || 0, sha: x.sha }));
     const total = files.reduce((a, f) => a + f.s, 0);
     const issues = [];
-    const add = (lv, t, d) => issues.push({ lv, t, d: d || '' });
+    const add = (lv, t, d, dp) => issues.push({ lv, t, d: d || '', dp: dp == null ? (d || '') : dp });
     const names = (arr, n) => arr.slice(0, n || 6).map((f) => f.p + ' (' + fmt(f.s) + ')').join('、') + (arr.length > (n || 6) ? ' ほか' + (arr.length - (n || 6)) + '件' : '');
     const desc = (a) => a.slice().sort((x, y) => y.s - x.s);
     const sum = (a) => a.reduce((x, f) => x + f.s, 0);
@@ -3069,7 +3073,8 @@ DEV_JS = r"""
     const repoB = (meta.size || 0) * 1024, extra = repoB - total;
     if (extra > T.history && repoB > total * T.historyRatio)
       add('warn', '履歴の分が、いまのファイルより ' + fmt(extra) + ' 多いです',
-        '過去に保存して消したファイルや、何度も差し替えた動画・画像が、履歴に残っていると考えられます。消すには履歴の書き換えが必要なので、必要ならClaudeに相談してください (GitHubの集計は数分遅れることがあります)。');
+        '過去に保存して消したファイルや、何度も差し替えた動画・画像が、履歴に残っていると考えられます。消すには履歴の書き換えが必要なので、必要ならClaudeに相談してください (GitHubの集計は数分遅れることがあります)。',
+        '過去に保存して消したファイルや、何度も差し替えた動画・画像が、履歴に残っている可能性があります (GitHubの集計は数分遅れることがあります)。減らすには履歴の書き換えが必要です。');
     const ratio = repoB / T.limit;
     if (ratio >= 1) add('bad', 'リポジトリが GitHub の目安 (1GB) を超えています', fmt(repoB));
     else if (ratio >= T.limitWarn) add('warn', 'リポジトリが GitHub の目安 (1GB) に近づいています', fmt(repoB) + ' / 1GB');
@@ -3126,6 +3131,63 @@ DEV_JS = r"""
     return card;
   }
 
+  // ---------- 診断結果から、Claude への相談文 (参考) を作る ----------
+  // 他のClaudeに貼っても通じるよう、このサイトだけの呼び名には説明を付けています。パスワードなどの秘密は入れません。
+  function buildPrompt(items) {
+    const L = [];
+    L.push('あなたは、GitHub Pages で個人サイトを運用している人の「リポジトリの整理・軽量化」を手伝うアシスタントです。');
+    L.push('下の「診断結果」は、サイト自身がGitHubの公開情報から自動で作った目安です。内容を読んで、やることを提案してください。');
+    L.push('');
+    L.push('【サイトの構成 (用語の説明)】');
+    L.push('- 本体リポジトリ: 公開サイトそのもの (GitHub Pages)。build.py が index.html を自動で生成し、watch.py が手元の保存を見張って自動で commit / push します。');
+    if (info.external) L.push('- osaito- (siryou): 動画・音楽・画像だけを置く別リポジトリ。"siryou" フォルダの中身を GitHub Pages で配信し、本体のサイトはそのURLから素材を読み込みます。');
+    else L.push('- siryou: 動画・音楽・画像を置くフォルダ (本体リポジトリの中)。');
+    L.push('- shrink.py: ffmpeg で siryou の動画・音楽・画像を軽くする手元のスクリプト。python shrink.py --dry で、実際には変えずに確認できます。');
+    L.push('- ブログ: note のRSSを build.py が取り込んで index.html に埋め込みます。画像は元のURLへのリンク表示で、リポジトリには保存しません。');
+    L.push('');
+    L.push('【診断結果 (' + new Date().toLocaleString() + ' 時点)】');
+    items.forEach((it) => {
+      L.push('■ ' + it.label + ' (' + it.full + ')');
+      if (it.err) { L.push('- 取得できませんでした: ' + it.err); L.push(''); return; }
+      const r = it.res;
+      L.push('- リポジトリの容量 (履歴こみ): ' + fmt(r.repoB) + ' / GitHubの目安 1GB');
+      L.push('- いまのファイル: ' + r.files.length + '件 / ' + fmt(r.total));
+      L.push('- 中身 (大きい順): ' + r.top.map(([k, v]) => k + ' ' + fmt(v.s)).join('、'));
+      if (!r.issues.length) L.push('- 気になる点: 見つかりませんでした');
+      else {
+        L.push('- 気になる点:');
+        r.issues.forEach((i, n) => L.push('  ' + (n + 1) + '. [' + (i.lv === 'bad' ? '要対応' : '確認') + '] ' + i.t + (i.dp ? ' … ' + i.dp : '')));
+      }
+      L.push('');
+    });
+    L.push('【お願い】');
+    L.push('1. 安全で効果の大きい順に、やることの一覧を作ってください (各項目に、軽くなる量の目安も)。');
+    L.push('2. 各項目の具体的な手順を、プログラムに詳しくない人にも分かる形で書いてください (コマンドは Windows / macOS のどちらでも通じる形に。OSが必要なら先に聞いてください)。');
+    L.push('3. 履歴の書き換え・force push・ファイルの削除など、元に戻せない操作は、必要性とリスクを先に説明し、私の確認を取ってから進めてください。');
+    L.push('4. 削除する場合は、消す候補を一覧にして見せてください。サイトで使っているファイルは、消す候補に入れないでください。');
+    L.push('5. 診断は「サイズだけの目安」「GitHubの集計は数分遅れることがある」ので、誤判定の可能性があるものは、確かめる方法も添えてください。');
+    L.push('');
+    L.push('【前提】パスワードなどの秘密情報は、この文章には入れていません。ファイルの中身が必要なら、聞いてください。');
+    return L.join('\n');
+  }
+
+  function renderPrompt(items) {
+    const box = h('div', 'rp');
+    box.appendChild(h('h3', null, 'Claudeに相談するときの文章 (参考)'));
+    box.appendChild(h('p', 'rp-note', 'この診断をもとに作りました。コピーして、Claudeに貼ってください (他のClaudeにも通じるよう、このサイトの用語には説明を付けています)。'));
+    const ta = h('textarea', 'rp-ta'); ta.readOnly = true; ta.value = buildPrompt(items);
+    box.appendChild(ta);
+    const row = h('div', 'dev-row');
+    const btn = h('button', 'tgl', 'コピー'); btn.type = 'button';
+    const msg = h('span', 's-msg', '');
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(ta.value); msg.textContent = 'コピーしました。'; }
+      catch (e) { ta.focus(); ta.select(); msg.textContent = '選択しました。コピー (Ctrl+C / 長押し) してください。'; }
+    });
+    row.appendChild(btn); row.appendChild(msg); box.appendChild(row);
+    return box;
+  }
+
   let repoBusy = false;
   async function runRepos() {
     if (repoBusy || !info || !repoOut) return;
@@ -3134,18 +3196,23 @@ DEV_JS = r"""
     if (btn) btn.disabled = true;
     repoOut.textContent = '調べています…';
     const used = usedNames();
-    const cards = [];
+    const cards = [], items = [];
     for (const r of info.repos) {
       try {
         const meta = await ghGet('/repos/' + r.full);
         const tr = await ghGet('/repos/' + r.full + '/git/trees/' + encodeURIComponent(meta.default_branch || 'main') + '?recursive=1');
-        cards.push(renderRepo(r.label, r.full, meta, analyze(r.role, meta, tr.tree || [], !!tr.truncated, used)));
+        const res = analyze(r.role, meta, tr.tree || [], !!tr.truncated, used);
+        cards.push(renderRepo(r.label, r.full, meta, res));
+        items.push({ label: r.label, full: r.full, res });
       } catch (e) {
-        cards.push(renderRepo(r.label, r.full, {}, null, e.message || String(e)));
+        const err = e.message || String(e);
+        cards.push(renderRepo(r.label, r.full, {}, null, err));
+        items.push({ label: r.label, full: r.full, err });
       }
     }
     repoOut.textContent = '';
     cards.forEach((c) => repoOut.appendChild(c));
+    repoOut.appendChild(renderPrompt(items));
     repoOut.appendChild(h('p', 'rp-note', '※ GitHubの公開情報を読んだ目安です (何も書き換えません)。軽くし忘れは python shrink.py --dry で正確に確認できます。'));
     if (btn) btn.disabled = false;
     repoBusy = false;
