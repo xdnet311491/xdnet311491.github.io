@@ -1637,7 +1637,7 @@ SOUND_JS = r"""
     // ---- サーバー確認: 読めるか / 閉鎖中か を見て、はい・いいえを押せるか決める ----
     // ・確認中 / 読めない / 閉鎖中 → ボタンは押せない (⛔)。読めるようになったら自動で押せる (5秒ごとに見直す)
     // ・閉鎖中の判定: version.json の "closed": true (build.py の SITE_CLOSED) か、closed.json の "closed": true (開発者機能のボタン)
-    // ・閉鎖中は、左端の「管理者」から管理者用パスワード (開発者機能と同じ dev_password.txt) を入れると、その人だけ入れる
+    // ・入れないあいだは、左端の「管理者」から管理者用パスワード (開発者機能と同じ dev_password.txt) を入れると、音楽なしでそのまま入場できる
     // ・index.html を file:// で直接開いたときは、確認せず押せる
     function gateServer(permEl, yes, no) {
       const h2 = permEl.querySelector('.perm-t'), sub = permEl.querySelector('.perm-s'), st = permEl.querySelector('.perm-st');
@@ -1648,9 +1648,11 @@ SOUND_JS = r"""
       const set = (ok, head, subText, note) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
-        if (h2) h2.textContent = head;
-        if (sub) sub.textContent = subText;
-        if (st) { st.hidden = !note; st.textContent = note || ''; }
+        // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
+        if (h2) h2.textContent = ok ? orig.h : '現在閉鎖中です';
+        if (sub) sub.textContent = ok ? orig.s : 'つながり次第、選べるようになります';
+        if (st) { st.hidden = true; st.textContent = ''; }
+        if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
       const devCfg = () => { try { return JSON.parse(document.getElementById('dev-cfg').textContent); } catch (e) { return null; } };
       const sessionAdmin = () => { const c = devCfg(); try { return !!c && sessionStorage.getItem(SKEY) === c.hash; } catch (e) { return false; } };
@@ -1658,8 +1660,8 @@ SOUND_JS = r"""
         isAdmin = true;
         clearTimeout(timer);
         if (adm) adm.hidden = true;
-        set(true, orig.h, orig.s, '管理者として入場できます (一般の方は閉鎖中です)');
-        if (yes) yes.focus({ preventScroll: true });
+        set(true, orig.h, orig.s, '');
+        decide(false);   // 管理者は、音楽なしでそのまま入場する
       };
       // 404 (ファイルなし) は「閉鎖していない」。それ以外で読めないときはエラー扱い
       const readClosed = async (url, ctl, optional) => {
