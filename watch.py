@@ -64,6 +64,11 @@ QUIET = 2.0     # 最後の変更からこの秒数おとなしくなったら�
 
 REMOTE_EVERY = 30  # GitHub側に新しい変更がないか見に行く間隔 (秒)
 
+# ブログ (note など) に新しい記事が出ていないか見に行く間隔 (秒)。新着があれば index.html を作り直して自動で公開する。
+# 0 にすると見に行きません (その場合、新しい記事は build.py / watch.py を手動で動かしたときにしか載りません)
+BLOG_EVERY = 600
+BLOG_FIRST = 20    # 起動してから最初のチェックまでの秒数 (見張りを止めている間に出た記事を、すぐ拾う)
+
 # GitHub側から取り込んだファイルのうち、これらが変わったときは index.html を作り直して確かめる
 SOURCE_NAMES = ("build.py", "channels.json", "site_data.json", "home.txt", "fukyou.txt", "blog.txt")
 SOURCE_DIRS = ("pages/", "siryou/")
@@ -579,6 +584,43 @@ def siryou_step() -> None:
     untrack_siryou_in_main()
 
 
+# ---------- ブログの新着チェック ----------
+BLOG_IGNORE = ["blog_img/", "blog_feed_cache.json"]   # GitHub (容量) に上げないもの
+
+
+def untrack_blog_files() -> None:
+    """ブログ画像のコピーと記事の控えを、Gitの管理から外す (手元のファイルは消えない)。すでに履歴に入った分は消えない"""
+    ensure_gitignore(BLOG_IGNORE)
+    if run(["git", "ls-files", "blog_img", "blog_feed_cache.json"]).stdout.strip():
+        r = run(["git", "rm", "-r", "--cached", "-q", "--ignore-unmatch", "blog_img", "blog_feed_cache.json"])
+        if r.returncode == 0:
+            log("blog_img と blog_feed_cache.json を、Gitの管理から外しました (手元のファイルは消えません)。")
+        else:
+            log("blog_img / blog_feed_cache.json を管理から外せませんでした:")
+            print(out(r))
+
+
+_blog_warned = False
+
+
+def check_blog() -> bool:
+    """build.py を動かして、ブログに新着があって index.html が変わったら公開する。公開したら True"""
+    global _blog_warned
+    r = run([sys.executable, "build.py"], timeout=600)
+    if r is None or r.returncode != 0:
+        if not _blog_warned:
+            _blog_warned = True
+            log("ブログの新着チェックで build.py がエラーになりました (次回また試します):")
+            print((r.stderr.strip() or r.stdout.strip()) if r is not None else "時間切れ")
+        return False
+    _blog_warned = False
+    untrack_blog_files()
+    if not run(["git", "status", "--porcelain"]).stdout.strip():
+        return False                       # 新着なし (index.html が前と同じ)
+    log("ブログに新しい記事 (または変更) がありました。公開します...")
+    return deploy()
+
+
 # ---------- 自動デプロイ (手元の保存 → GitHub) ----------
 def deploy() -> bool:
     log("変更を検知。index.html を作り直します...")
@@ -589,6 +631,7 @@ def deploy() -> bool:
         print(r.stderr.strip() or r.stdout.strip())
         return False
 
+    untrack_blog_files()   # ブログ画像・控えは、GitHubの容量を使わないよう上げない
     run(["git", "add", "-A"])
     if not run(["git", "status", "--porcelain"]).stdout.strip():
         log("GitHubに送る変更はありませんでした。")
@@ -719,7 +762,10 @@ def main() -> None:
     prev = snapshot()
     changed_at = None
     last_remote = time.time()
+    last_blog = time.time() - BLOG_EVERY + BLOG_FIRST if BLOG_EVERY else None
     log(f"見張り開始。保存すると自動でGitHubに反映します。GitHub側の変更も {REMOTE_EVERY} 秒ごとに確認します (Ctrl+Cで終了)")
+    if BLOG_EVERY:
+        log(f"ブログの新着も {BLOG_EVERY // 60} 分ごとに確認して、あれば自動で公開します。")
 
     try:
         while True:
@@ -742,6 +788,11 @@ def main() -> None:
                 if SIRYOU_SYNC and _siryou_pending and not _offline:
                     deploy()            # osaito- に送れていなかった分を、つながったのでやり直す
                     prev = snapshot()
+            # ブログの新着チェック (保存したてで反映待ちの変更がないときだけ)
+            if changed_at is None and last_blog is not None and time.time() - last_blog >= BLOG_EVERY:
+                last_blog = time.time()
+                check_blog()
+                prev = snapshot()
     except KeyboardInterrupt:
         log("終了します。")
 

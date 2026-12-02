@@ -2140,7 +2140,11 @@ TABS_JS = r"""
 #  (以前あった「Xの自分の投稿」の表示はやめました。blog.txt に残っている アカウント: などの行は、無視されます)
 BLOG_FILE = BASE / "blog.txt"
 BLOG_CACHE_FILE = BASE / "blog_feed_cache.json"   # コピーした記事の控え (自動で作られる。消してもOK)
-BLOG_IMG_DIR = BASE / "blog_img"                  # コピーした画像の置き場 (自動で作られる・整理される。手で入れない)
+BLOG_IMG_DIR = BASE / "blog_img"                  # コピーした画像の置き場 (「保存する」を許可したときだけ使う)
+# 画像をこのリポジトリにコピーすると、commit のたびにGitHubの容量を使う (あとで消しても履歴には残る)。
+# そのため、blog.txt が「画像: 保存する」でも、ここが False の間は「リンク」(元のURLのまま表示) として扱う。
+# どうしても保存したいときだけ True にする (その場合は .gitignore の blog_img/ も外す必要がある)。
+BLOG_ALLOW_IMAGE_SAVE = False
 
 BLOG_DEFAULT = """// ===== ブログタブの設定はこのファイルだけで編集します (保存すると自動で公開サイトに反映) =====
 // ・// で始まる行は無視されます (メモ用)
@@ -2153,8 +2157,8 @@ BLOG_DEFAULT = """// ===== ブログタブの設定はこのファイルだけ�
 // フィード: https://example.com/feed
 // 全体で最新の何件まで載せるか (1〜50)
 記事数: 10
-// 画像の扱い: 保存する (このサイトにコピー。元のブログに繋がらない) / リンク (元のURLのまま表示。容量ゼロ) / なし
-画像: 保存する
+// 画像の扱い: リンク (元のURLのまま表示。Gitの容量ゼロ) / なし  ※「保存する」は、GitHubの容量を使うので今は使えません (リンクとして扱います)
+画像: リンク
 
 """
 
@@ -2183,7 +2187,7 @@ def _blog_cfg() -> dict:
         print("blog.txt を新しく作りました (ブログタブの設定はこのファイルを編集します)")
     text = BLOG_FILE.read_text(encoding="utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
     cfg = {"name": "", "limit": 5, "preload": True, "timeout": 15, "manual": [],
-           "feeds": [], "max_posts": 10, "images": "save", "warn": []}
+           "feeds": [], "max_posts": 10, "images": "link", "warn": []}
     for n, raw in enumerate(text.split("\n"), 1):
         line = raw.strip()
         if not line or line.startswith("//") or line.startswith("#"):
@@ -2217,7 +2221,12 @@ def _blog_cfg() -> dict:
                 cfg["warn"].append(f"{n}行目: 記事数「{val}」は数字ではないので、{cfg['max_posts']}件にしました")
         elif key in ("画像", "images"):
             if val in ("保存する", "保存", "する", "save") or val in _BLOG_YES:
-                cfg["images"] = "save"
+                if BLOG_ALLOW_IMAGE_SAVE:
+                    cfg["images"] = "save"
+                else:
+                    cfg["images"] = "link"
+                    cfg["warn"].append(f"{n}行目: 画像「保存する」はGitHubの容量を使うので、「リンク」(元のURLのまま表示) にしました。"
+                                       "blog.txt を「画像: リンク」に書き換えると、この表示は出なくなります")
             elif val in ("リンク", "link", "元のまま"):
                 cfg["images"] = "link"
             elif val in ("なし", "しない", "none") or val in _BLOG_NO:
@@ -2976,15 +2985,20 @@ def dev_tag() -> str:
 
 
 def ensure_gitignore() -> None:
-    """dev_password.txt が GitHub に上がらないよう、.gitignore に入れておく (改行のしかたは元のファイルに合わせる)"""
+    """GitHub に上げたくないものを .gitignore に入れておく (改行のしかたは元のファイルに合わせる)
+    ・dev_password.txt ... パスワード
+    ・blog_img/ ........... ブログ画像のコピー (容量を使うので上げない)
+    ・blog_feed_cache.json  ブログ記事の控え (手元用。公開される文章は index.html に入っている)"""
     p = BASE / ".gitignore"
     try:
         raw = p.read_bytes() if p.is_file() else b""
-        if b"dev_password.txt" in raw:
+        have = {x.strip() for x in raw.decode("utf-8-sig", errors="replace").splitlines()}
+        add = [x for x in ("dev_password.txt", "blog_img/", "blog_feed_cache.json") if x not in have]
+        if not add:
             return
         nl = b"\r\n" if b"\r\n" in raw else b"\n"
         lead = b"" if (not raw or raw.endswith(b"\n")) else nl
-        p.write_bytes(raw + lead + b"dev_password.txt" + nl)
+        p.write_bytes(raw + lead + nl.join(a.encode("utf-8") for a in add) + nl)
     except OSError:
         pass
 

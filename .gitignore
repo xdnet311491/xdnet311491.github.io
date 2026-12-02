@@ -6,3 +6,5 @@ dev_password.txt
 env.txt
 .siryou_repo/
 siryou/
+blog_img/
+blog_feed_cache.json
