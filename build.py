@@ -896,6 +896,26 @@ html.perm-on .perm{display:flex}
   62%{opacity:1;transform:translate(0,0) rotate(-6deg)}
   100%{opacity:1;transform:none}}
 .perm-in{position:relative;z-index:2;width:min(46rem,62%);margin-left:clamp(1.4rem,4vw,3.6rem);margin-top:clamp(1.5rem,8vh,5rem);text-align:left}
+/* ---------- 閉鎖解除：閉鎖中の表示を右へ退場させる ---------- */
+.perm-in.release-out,.perm-adm.release-out{
+  animation:perm-release-out .66s cubic-bezier(.72,0,.96,.32) both;
+  will-change:transform,opacity;
+  pointer-events:none;
+}
+@keyframes perm-release-out{
+  0%{opacity:1;transform:translate3d(0,0,0) rotate(0)}
+  18%{opacity:1}
+  100%{opacity:0;transform:translate3d(125vw,0,0) rotate(3deg)}
+}
+/* 閉鎖中の表示が退場したあと、通常の案内を左から戻す */
+.perm-in.release-in{
+  animation:perm-release-in .58s cubic-bezier(.16,1,.3,1) both;
+  pointer-events:none;
+}
+@keyframes perm-release-in{
+  0%{opacity:0;transform:translate3d(-2.2rem,0,0);filter:blur(2px)}
+  100%{opacity:1;transform:translate3d(0,0,0);filter:blur(0)}
+}
 /* 文字は左から右へ流れるように現れる。INFORMATION → 見出し → 説明 → ボタン の順に、上から下へ少しずつ遅らせる */
 .perm-in > *{opacity:0;clip-path:inset(-30px 100% -30px -30px)}
 .perm.go .perm-in > *{animation:perm-wipe .5s cubic-bezier(.22,.8,.3,1) both}
@@ -1711,6 +1731,9 @@ SOUND_JS = r"""
       const orig = { h: h2 ? h2.textContent : '', s: sub ? sub.textContent : '' };
       const SKEY = 'osaito-dev-ok';
       let isAdmin = false;
+      // 実際に閉鎖状態を確認したあと、解除された場合だけ退場演出を行う。
+      let wasClosed = false;
+      let releasing = false;
       const set = (ok, head, subText, note) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
@@ -1720,6 +1743,74 @@ SOUND_JS = r"""
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
+
+      // 閉鎖解除を検知したときの専用演出。
+      // .perm-in の中に見出し・説明・はい/いいえがまとまっているため、ひとまとめで右へ退場させる。
+      // 左端の管理者タブも同時に退場させ、通常の案内に戻るまではボタンを無効のままにする。
+      const releaseClosedScreen = () => {
+        if (releasing) return;
+        releasing = true;
+
+        const content = permEl.querySelector('.perm-in');
+        const reducedMotion = !!(window.matchMedia &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+        const restoreNormally = () => {
+          if (content) {
+            content.classList.remove('release-out', 'release-in');
+          }
+          if (adm) {
+            adm.classList.remove('release-out');
+            adm.hidden = true;
+          }
+          set(true, orig.h, orig.s, '');
+          wasClosed = false;
+          releasing = false;
+          if (yes) yes.focus({ preventScroll: true });
+        };
+
+        // 動きを減らす設定、または対象要素がない場合は演出を省略する。
+        if (!content || reducedMotion) {
+          restoreNormally();
+          return;
+        }
+
+        // まず閉鎖中の文言・ボタン・管理者タブをまとめて右へ退場。
+        content.classList.remove('release-in', 'release-out');
+        if (adm) adm.classList.remove('release-out');
+        void content.offsetWidth;  // アニメーションを確実に最初から開始
+        content.classList.add('release-out');
+        if (adm && !adm.hidden) adm.classList.add('release-out');
+
+        // CSSの退場時間(0.66秒)が終わってから通常の文言に差し替える。
+        window.setTimeout(() => {
+          content.classList.remove('release-out');
+          if (adm) {
+            adm.classList.remove('release-out');
+            adm.hidden = true;
+          }
+
+          if (h2) h2.textContent = orig.h;
+          if (sub) sub.textContent = orig.s;
+          if (st) {
+            st.hidden = true;
+            st.textContent = '';
+          }
+
+          // 通常の案内を左から表示。表示が完了するまでボタンはまだ無効。
+          void content.offsetWidth;
+          content.classList.add('release-in');
+
+          window.setTimeout(() => {
+            content.classList.remove('release-in');
+            set(true, orig.h, orig.s, '');
+            wasClosed = false;
+            releasing = false;
+            if (yes) yes.focus({ preventScroll: true });
+          }, 620);
+        }, 700);
+      };
+
       const devCfg = () => { try { return JSON.parse(document.getElementById('dev-cfg').textContent); } catch (e) { return null; } };
       const sessionAdmin = () => { const c = devCfg(); try { return !!c && sessionStorage.getItem(SKEY) === c.hash; } catch (e) { return false; } };
       const admitted = () => {
@@ -1754,13 +1845,19 @@ SOUND_JS = r"""
           } finally { clearTimeout(to); }
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
+            wasClosed = true;
             set(false, '現在閉鎖中です', '開放後にお越しください', '');
             if (adm) adm.hidden = false;
           } else {
+            if (wasClosed) {
+              // 閉鎖中の画面で待っていた人だけ、解除時の退場・復帰演出を行う。
+              releaseClosedScreen();
+              return;
+            }
             if (adm) adm.hidden = true;
             set(true, orig.h, orig.s, '');
             if (yes) yes.focus({ preventScroll: true });
-            return;  // 入れるとわかったら、見直しは終わり
+            return;  // 最初から公開中なら、通常どおり入場画面を表示
           }
         } catch (e) {
           set(false, orig.h, orig.s, '⛔ サーバーに接続できないため、いまは選べません。つながり次第、自動で選べるようになります。');
