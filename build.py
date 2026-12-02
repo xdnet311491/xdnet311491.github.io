@@ -2134,7 +2134,8 @@ TABS_JS = r"""
 # 「ブログ」タブには、次を出せる。設定は全部 blog.txt に書く (build.py は触らなくてよい)。
 #  ① 他のブログ (note・はてなブログ・WordPress・Zenn など) の記事を、RSS から取り込んで、このサイトの中にコピーして表示する
 #     ・build.py を実行したときに取り込む → 公開されるのは「コピーした文字と画像」だけ。見る人のブラウザは、元のブログに一切つながない
-#     ・noteの無料のRSSは「記事の冒頭の一部分」までしか配信されない (全文は note pro の機能)。他のブログは全文が来ることが多い
+#     ・noteのRSSは「記事の冒頭の一部分」しか配信されないので、noteの記事は記事ごとに全文を取り直してコピーする (無料の部分だけ。取れなければ冒頭のみ)
+#     ・表示は「年月の部屋 → 記事 → 全文」のツリー。他のブログはRSSに全文が入っていればそのまま全文
 #     ・必ず「出典」と元記事へのリンクを付ける。取り込めなかったときは、前回のコピー (blog_feed_cache.json) を使う
 #  (以前あった「Xの自分の投稿」の表示はやめました。blog.txt に残っている アカウント: などの行は、無視されます)
 BLOG_FILE = BASE / "blog.txt"
@@ -2161,6 +2162,7 @@ import ipaddress
 import urllib.request as _urlreq
 import xml.etree.ElementTree as _ET
 import datetime as _dt
+import time as _time
 import email.utils as _eutils
 from html.parser import HTMLParser as _HTMLParser
 from urllib.parse import urlparse as _urlparse, urljoin as _urljoin
@@ -2329,20 +2331,20 @@ class _BpSan(_HTMLParser):
         return "".join(self.out)
 
 
-def _bp_clean(raw: str, base: str) -> str:
-    raw = (raw or "").strip()[:200000]
+def _bp_clean(raw: str, base: str, cap: int = 60000) -> str:
+    raw = (raw or "").strip()[:max(200000, cap * 4)]
     if not raw:
         return ""
     if "<" not in raw:                                    # ただの文章 → 段落にする
         paras = [p.strip() for p in re.split(r"\n{2,}", raw) if p.strip()]
-        return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras)[:60000]
+        return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras)[:cap]
     p = _BpSan(base)
     try:
         p.feed(raw)
         p.close()
     except Exception:
         return ""
-    return p.result()[:60000]
+    return p.result()[:cap]
 
 
 # ---------- 取り込み: RSS / Atom を読む ----------
@@ -2477,6 +2479,23 @@ def _blog_img_save(url: str, stats: dict):
 
 
 _BLOG_POSTS = None
+_NOTE_URL = re.compile(r"^https?://note\.com/[^/]+/n/([A-Za-z0-9]+)")
+_FULL_CAP = 400000                    # 全文の上限 (これを超える分は切る)
+
+
+def _blog_note_full(link: str):
+    """noteの記事の全文 (HTML) と見出し画像を、noteの記事ページ用のデータから取る。note以外・取れないときは None。
+    無料の部分だけが取れる (有料の続きは取れない)。noteの仕様が変わると取れなくなるので、その場合はRSSの冒頭だけで表示する"""
+    m = _NOTE_URL.match(link or "")
+    if not m:
+        return None
+    data, _ = _blog_http_get(f"https://note.com/api/v3/notes/{m.group(1)}", 5 * 1024 * 1024, 20)
+    d = (json.loads(data.decode("utf-8")) or {}).get("data") or {}
+    body = _bp_clean(d.get("body") or "", link, _FULL_CAP)
+    if not body:
+        return None
+    eye = d.get("eyecatch") or ""
+    return body, (eye if isinstance(eye, str) and _blog_public_url(eye) else "")
 
 
 def _blog_posts() -> dict:
@@ -2506,10 +2525,32 @@ def _blog_posts() -> dict:
         name = src or (_urlparse(f["url"]).hostname or "")
         if f["label"] == "note":
             name = f"{name} (note)" if name else f"{f.get('handle', '')} (note)"
+        got = miss = fails = 0
         for it in items:
             it["feed"], it["source"] = f["url"], name
+            prev = by.get(it["link"])
+            if prev and prev.get("full"):                      # 全文は前に取ってあるので、取り直さない
+                it["html"], it["full"] = prev.get("html", it["html"]), True
+                it["image"] = it["image"] or prev.get("image", "")
+            elif _NOTE_URL.match(it["link"]) and fails < 3:    # noteの記事は、全文を取り直す (3回続けて失敗したら、この回はあきらめる)
+                try:
+                    full = _blog_note_full(it["link"])
+                    if full:
+                        it["html"], it["full"] = full[0], True
+                        it["image"] = it["image"] or full[1]
+                        got += 1
+                    else:
+                        miss += 1
+                    fails = 0
+                except Exception as e:
+                    fails += 1
+                    miss += 1
+                    if fails == 1:
+                        res["notes"].append(f"  noteの全文を取れませんでした ({e})")
+                _time.sleep(0.6)                               # 相手に負担をかけないよう、少し間をあける
             by[it["link"]] = it
-        res["notes"].append(f"{name or f['url']}: {len(items)}件取り込みました")
+        res["notes"].append(f"{name or f['url']}: {len(items)}件取り込みました"
+                            + (f" (全文 {got}件" + (f" / 冒頭のみ {miss}件" if miss else "") + ")" if got or miss else ""))
     key = lambda i: i.get("date") or ""
     allp = sorted((i for i in by.values() if i.get("feed") in urls), key=key, reverse=True)   # 表示するのは、いま設定しているフィードの分だけ
     try:                                                  # 控えを更新 (中身が変わったときだけ書く)。URLの打ち間違いで控えが消えないよう、全部残す
@@ -2567,7 +2608,17 @@ def blog_posts_html() -> str:
         return ""
     res = _blog_posts()
     used: set = set()
-    cards = "".join(_bp_render(p, cfg["images"], used, res["stats"]) for p in res["posts"])
+    rooms: dict = {}                                    # 年月 → 記事 (新しい順のまま)
+    for p in res["posts"]:
+        d = (p.get("date") or "")[:7]
+        rooms.setdefault(d if re.fullmatch(r"\d{4}-\d{2}", d) else "", []).append(p)
+    cards = ""
+    for ri, (ym, ps) in enumerate(rooms.items()):
+        label = f"{ym[:4]}年{int(ym[5:])}月" if ym else "日付なし"
+        inner = "".join(_bp_render(p, cfg["images"], used, res["stats"]) for p in ps)
+        cards += (f'<details class="bp-room"{" open" if ri == 0 else ""}><summary class="bp-room-h">'
+                  f'<span class="bp-room-t">{label}</span><span class="bp-room-n">{len(ps)}件</span></summary>'
+                  f'<div class="bp-room-b">{inner}</div></details>')
     if cfg["images"] == "save" and BLOG_IMG_DIR.is_dir():  # 使わなくなった画像を片づける (容量を増やさない)
         for f in BLOG_IMG_DIR.iterdir():
             if f.is_file() and f.name not in used:
@@ -2604,6 +2655,13 @@ BLOG_CSS = """
 #t-blog:checked ~ main label[for=t-blog]{color:var(--ink);border-bottom-color:var(--glow)}
 .blog-note{color:var(--dim);font-size:.85rem;text-align:center;margin:.2rem 0 1rem}
 .bp-list{max-width:720px;margin:0 auto}
+details.bp-room{margin:0 0 1rem}
+details.bp-room>summary{display:flex;justify-content:space-between;align-items:baseline;gap:.8rem;padding:.55rem .9rem;cursor:pointer;list-style:none;
+  border-left:3px solid var(--glow);background:var(--bg2);border-radius:0 10px 10px 0}
+details.bp-room>summary::-webkit-details-marker{display:none}
+.bp-room-t{font-weight:700;font-size:1.05rem}
+.bp-room-n{color:var(--dim);font-size:.8rem}
+.bp-room-b{margin:.7rem 0 0 .6rem;padding-left:.8rem;border-left:1px dashed var(--line)}
 details.bp{border:1px solid var(--line);border-radius:14px;background:var(--bg2);margin:0 0 .8rem;overflow:hidden}
 details.bp>summary{display:flex;gap:.8rem;align-items:center;padding:.7rem .8rem;cursor:pointer;list-style:none}
 details.bp>summary::-webkit-details-marker{display:none}
