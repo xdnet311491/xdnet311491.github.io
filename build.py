@@ -2882,6 +2882,24 @@ main input[type=password]{pointer-events:auto}
 .dev-pw:focus{outline:2px solid var(--gold);outline-offset:2px}
 .dev-code{font-family:ui-monospace,Consolas,monospace;color:var(--glow);font-size:.9rem}
 .dev-body h2{margin:.2rem 0 .8rem;font-size:1.05rem}
+.rp{border:1px solid var(--line);border-radius:14px;background:rgba(20,26,69,.82);padding:.8rem 1rem;margin:.8rem 0;
+  -webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
+.rp h3{margin:0 0 .4rem;font-size:1rem}
+.rp h3 a{color:var(--glow)}
+.rp h4{margin:.8rem 0 .2rem;font-size:.9rem;color:var(--dim)}
+.rp p{margin:.15rem 0}
+.rp ul{margin:.2rem 0 .4rem;padding-left:1.2rem}
+.rp li{font-size:.9rem}
+.rp-bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:.4rem 0}
+.rp-bar i{display:block;height:100%;background:var(--glow)}
+.rp-bar.warn i{background:var(--gold)}
+.rp-bar.bad i{background:#ff7a7a}
+.rp-is{margin:.5rem 0;padding:.5rem .7rem;border-radius:10px;border-left:4px solid var(--gold);background:rgba(255,226,122,.07)}
+.rp-is.bad{border-left-color:#ff7a7a;background:rgba(255,122,122,.09)}
+.rp-is.ok{border-left-color:var(--glow);background:rgba(125,243,255,.06)}
+.rp-is b{display:block}
+.rp-is span{display:block;color:var(--dim);font-size:.85rem;margin-top:.15rem}
+.rp-note{color:var(--dim);font-size:.8rem}
 """
 
 DEV_JS = r"""
@@ -2940,6 +2958,199 @@ DEV_JS = r"""
     try { localStorage.removeItem('osaito-counted'); } catch (e) { /* ok */ }
     if (msg2) msg2.textContent = '「カウント済み」を解除しました。ページを読み込み直すと、もう一度数えられます。';
   });
+
+  // ---------- リポジトリの容量と中身 (GitHub の公開情報を読むだけ。何も書き換えません) ----------
+  const infoEl = document.getElementById('dev-info');
+  let info = null;
+  try { info = JSON.parse(infoEl.textContent); } catch (e) { /* なし */ }
+  const repoOut = document.getElementById('dev-repo-out');
+  const MB = 1048576, GB = 1073741824;
+  // ↓ 「軽くし忘れかも」の目安 (shrink.py の基準に合わせた、サイズだけでの判定)
+  const T = { video: 10 * MB, audio: 6 * MB, image: 2 * MB, anim: 1.5 * MB, other: 300 * 1024, warnFile: 50 * MB, maxFile: 95 * MB,
+              history: 20 * MB, historyRatio: 1.3, limit: GB, limitWarn: 0.8 };
+  const fmt = (n) => n >= GB ? (n / GB).toFixed(2) + ' GB' : n >= MB ? (n / MB).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+  const h = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  async function ghGet(path) {
+    const r = await fetch('https://api.github.com' + path, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (r.status === 403 || r.status === 429) {
+      const t = r.headers.get('x-ratelimit-reset');
+      throw new Error('GitHubの問い合わせ回数の上限です (' + (t ? new Date(+t * 1000).toLocaleTimeString() + ' ごろ' : 'しばらくして') + 'もう一度)');
+    }
+    if (r.status === 404) throw new Error('リポジトリが見つかりません (非公開かもしれません)');
+    if (!r.ok) throw new Error('GitHubから取れませんでした (' + r.status + ')');
+    return r.json();
+  }
+
+  // ページの中で「siryou のどのファイルを使っているか」を読み取る (index.html に書かれたURLから)
+  function usedNames() {
+    const used = new Set((info && info.pages_used) || []);
+    const hay = document.documentElement.innerHTML, pre = info.base + '/';
+    let i = 0;
+    while ((i = hay.indexOf(pre, i)) !== -1) {
+      let j = i + pre.length;
+      while (j < hay.length && !/["'\\\s<>)?#&]/.test(hay[j])) j++;
+      let name = hay.slice(i + pre.length, j);
+      try { name = decodeURIComponent(name); } catch (e) { /* そのまま */ }
+      if (name) used.add(name);
+      i = j;
+    }
+    return used;
+  }
+
+  const SECRET = /(^|\/)(dev_password\.txt|env\.txt|\.env)$/i;
+  const JUNK = /(^|\/)(__pycache__|\.shrink_tmp|siryou_original|\.siryou_repo|blog_img)(\/|$)|(^|\/)(\.shrink_done\.json|blog_feed_cache\.json|\.DS_Store|Thumbs\.db|desktop\.ini)$|\.pyc$/i;
+  const VIDEO = /\.(mp4|webm|m4v|mov)$/i, AUDIO = /\.(mp3|m4a|ogg|opus)$/i, IMAGE = /\.(jpe?g|png)$/i;
+  const ANIM = /\.(gif|webp|apng)$/i, NOSHRINK = /\.(wav|flac|aiff?|bmp|tiff?|mkv|avi|wmv)$/i;
+
+  function analyze(role, meta, tree, truncated, used) {
+    const files = tree.filter((x) => x.type === 'blob').map((x) => ({ p: x.path, s: x.size || 0, sha: x.sha }));
+    const total = files.reduce((a, f) => a + f.s, 0);
+    const issues = [];
+    const add = (lv, t, d) => issues.push({ lv, t, d: d || '' });
+    const names = (arr, n) => arr.slice(0, n || 6).map((f) => f.p + ' (' + fmt(f.s) + ')').join('、') + (arr.length > (n || 6) ? ' ほか' + (arr.length - (n || 6)) + '件' : '');
+    const desc = (a) => a.slice().sort((x, y) => y.s - x.s);
+    const sum = (a) => a.reduce((x, f) => x + f.s, 0);
+
+    const secret = files.filter((f) => SECRET.test(f.p));
+    if (secret.length) add('bad', '秘密のファイルが公開されています', names(secret) + ' … 消しても履歴に残るので、中のパスワードなどは変更してください。');
+
+    const junk = files.filter((f) => JUNK.test(f.p));
+    if (junk.length) add('warn', 'GitHubに要らないファイルが入っています (' + fmt(sum(junk)) + ')', names(desc(junk)) + ' … 手元用・自動生成のものです。watch.py を起動すると自動で管理から外します。');
+
+    const big = files.filter((f) => f.s >= T.warnFile);
+    if (big.length) add(big.some((f) => f.s >= T.maxFile) ? 'bad' : 'warn', '1ファイルが大きすぎます', names(desc(big)) + ' … 100MBを超えると push できず、50MBを超えるとGitHubが警告します。python shrink.py で軽くしてください。');
+
+    const siryouHere = role === 'siryou' || (role === 'main' && !info.external);
+    const sf = siryouHere ? files.filter((f) => f.p.indexOf('siryou/') === 0) : [];
+
+    if (role === 'main' && info.external) {
+      const left = files.filter((f) => f.p.indexOf('siryou/') === 0);
+      if (left.length) add('warn', 'siryou が本体にも残っています (' + left.length + '件 / ' + fmt(sum(left)) + ')',
+        'サイトは siryou を osaito- から読んでいるので、本体の siryou/ は不要です。watch.py を起動すると、自動で管理から外します (履歴には残ります)。');
+    }
+    if (role === 'siryou') {
+      const out = files.filter((f) => f.p.indexOf('siryou/') !== 0 && !/^(README\.md|\.gitignore|LICENSE)$/i.test(f.p));
+      if (out.length) add('warn', 'siryou/ の外にファイルがあります (' + fmt(sum(out)) + ')',
+        names(desc(out)) + ' … サイトから読まれず、shrink.py の対象外です。使わないなら消してください。');
+    }
+
+    // 軽くし忘れかも (サイズだけの目安)
+    const skip = (f) => /^siryou\/(op\.[a-z0-9]+|logo\.png)$/i.test(f.p);
+    const heavy = sf.filter((f) => !skip(f) && ((VIDEO.test(f.p) && f.s > T.video) || (AUDIO.test(f.p) && f.s > T.audio) || (IMAGE.test(f.p) && f.s > T.image)));
+    if (heavy.length) add('warn', '軽くし忘れているかもしれないファイル (' + fmt(sum(heavy)) + ')',
+      names(desc(heavy)) + ' … サイズだけの目安です。python shrink.py --dry で、実際に軽くなるか確認できます。');
+    const noShrink = sf.filter((f) => !skip(f) && ((NOSHRINK.test(f.p) && f.s > T.other) || (ANIM.test(f.p) && f.s > T.anim)));
+    if (noShrink.length) add('warn', 'shrink.py では軽くできない形式で、大きいファイル (' + fmt(sum(noShrink)) + ')',
+      names(desc(noShrink)) + ' … mp3 / mp4 / jpg などに自分で変換すると軽くなります。');
+
+    // 中身が全く同じファイル (sha が同じ)
+    const by = {};
+    files.filter((f) => f.s > 50 * 1024).forEach((f) => { (by[f.sha] = by[f.sha] || []).push(f); });
+    const dups = Object.values(by).filter((g) => g.length > 1);
+    if (dups.length) {
+      const waste = dups.reduce((a, g) => a + g[0].s * (g.length - 1), 0);
+      add('warn', '同じ中身のファイルが複数あります (無駄 ' + fmt(waste) + ')', dups.slice(0, 4).map((g) => g.map((f) => f.p).join(' = ')).join(' / ') + (dups.length > 4 ? ' ほか' + (dups.length - 4) + '組' : ''));
+    }
+
+    // 使っていない / 見つからない
+    if (siryouHere && used) {
+      const rel = (f) => f.p.slice('siryou/'.length);
+      const unused = sf.filter((f) => !used.has(rel(f)) && !skip(f));
+      if (unused.length) add('warn', 'サイトから使われていないファイルがあります (' + unused.length + '件 / ' + fmt(sum(unused)) + ')',
+        names(desc(unused)) + ' … 一覧 (site_data.json) や pages に載っていません。要らなければ消すと軽くなります。');
+      const have = new Set(sf.map(rel));
+      const lost = [...used].filter((n) => !have.has(n));
+      if (lost.length) add('warn', 'サイトが使っているのに、GitHubに無いファイルがあります (' + lost.length + '件)',
+        lost.slice(0, 6).join('、') + (lost.length > 6 ? ' ほか' + (lost.length - 6) + '件' : '') + ' … まだ push できていないか、ファイル名が違うかもしれません。');
+    }
+
+    // 履歴・上限
+    const repoB = (meta.size || 0) * 1024, extra = repoB - total;
+    if (extra > T.history && repoB > total * T.historyRatio)
+      add('warn', '履歴の分が、いまのファイルより ' + fmt(extra) + ' 多いです',
+        '過去に保存して消したファイルや、何度も差し替えた動画・画像が、履歴に残っていると考えられます。消すには履歴の書き換えが必要なので、必要ならClaudeに相談してください (GitHubの集計は数分遅れることがあります)。');
+    const ratio = repoB / T.limit;
+    if (ratio >= 1) add('bad', 'リポジトリが GitHub の目安 (1GB) を超えています', fmt(repoB));
+    else if (ratio >= T.limitWarn) add('warn', 'リポジトリが GitHub の目安 (1GB) に近づいています', fmt(repoB) + ' / 1GB');
+    if (role === 'siryou' && total >= 0.9 * T.limit)
+      add(total >= T.limit ? 'bad' : 'warn', '公開サイトの合計が GitHub Pages の上限 (1GB) に近いです', fmt(total));
+    if (truncated) add('warn', 'ファイル一覧が多すぎて、途中までしか読めていません', '上の判定は一部のファイルだけが対象です。');
+
+    // 中身の簡易表示
+    const dirs = {};
+    files.forEach((f) => {
+      const k = f.p.indexOf('/') === -1 ? f.p : f.p.slice(0, f.p.indexOf('/')) + '/';
+      const d = dirs[k] = dirs[k] || { n: 0, s: 0 };
+      d.n++; d.s += f.s;
+    });
+    const top = Object.entries(dirs).sort((a, b) => b[1].s - a[1].s).slice(0, 8);
+    return { files, total, repoB, issues, top, biggest: desc(files).slice(0, 5), ratio };
+  }
+
+  function renderRepo(label, full, meta, res, err) {
+    const card = h('div', 'rp');
+    const title = h('h3', null, label + ' ');
+    if (/^[\w.-]+\/[\w.-]+$/.test(full)) {
+      const a = h('a', null, full);
+      a.href = 'https://github.com/' + full; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      title.appendChild(a);
+    }
+    card.appendChild(title);
+    if (err) { card.appendChild(h('p', null, '⚠ ' + err)); return card; }
+    card.appendChild(h('p', null, 'リポジトリの容量 (履歴こみ): ' + fmt(res.repoB) + ' / 目安 1GB'));
+    const bar = h('div', 'rp-bar' + (res.ratio >= 1 ? ' bad' : res.ratio >= T.limitWarn ? ' warn' : ''));
+    const fill = h('i'); fill.style.width = Math.min(100, Math.max(1, res.ratio * 100)) + '%';
+    bar.appendChild(fill); card.appendChild(bar);
+    card.appendChild(h('p', null, 'いまのファイル: ' + res.files.length + '件 / ' + fmt(res.total) + (meta.pushed_at ? ' ・ 最終更新 ' + new Date(meta.pushed_at).toLocaleString() : '')));
+
+    card.appendChild(h('h4', null, '中身 (大きい順)'));
+    const ul = h('ul');
+    res.top.forEach(([k, v]) => ul.appendChild(h('li', null, k + ' … ' + fmt(v.s) + (k.slice(-1) === '/' ? ' (' + v.n + '件)' : ''))));
+    card.appendChild(ul);
+    card.appendChild(h('h4', null, '大きいファイル'));
+    const ul2 = h('ul');
+    res.biggest.forEach((f) => ul2.appendChild(h('li', null, f.p + ' … ' + fmt(f.s))));
+    card.appendChild(ul2);
+
+    card.appendChild(h('h4', null, '気になるところ'));
+    if (!res.issues.length) {
+      const ok = h('div', 'rp-is ok'); ok.appendChild(h('b', null, '✅ 余計なものは見つかりませんでした')); card.appendChild(ok);
+    }
+    res.issues.sort((a, b) => (a.lv === 'bad' ? 0 : 1) - (b.lv === 'bad' ? 0 : 1)).forEach((i) => {
+      const box = h('div', 'rp-is' + (i.lv === 'bad' ? ' bad' : ''));
+      box.appendChild(h('b', null, (i.lv === 'bad' ? '🔴 ' : '🟡 ') + i.t));
+      if (i.d) box.appendChild(h('span', null, i.d));
+      card.appendChild(box);
+    });
+    return card;
+  }
+
+  let repoBusy = false;
+  async function runRepos() {
+    if (repoBusy || !info || !repoOut) return;
+    repoBusy = true;
+    const btn = document.getElementById('dev-repos');
+    if (btn) btn.disabled = true;
+    repoOut.textContent = '調べています…';
+    const used = usedNames();
+    const cards = [];
+    for (const r of info.repos) {
+      try {
+        const meta = await ghGet('/repos/' + r.full);
+        const tr = await ghGet('/repos/' + r.full + '/git/trees/' + encodeURIComponent(meta.default_branch || 'main') + '?recursive=1');
+        cards.push(renderRepo(r.label, r.full, meta, analyze(r.role, meta, tr.tree || [], !!tr.truncated, used)));
+      } catch (e) {
+        cards.push(renderRepo(r.label, r.full, {}, null, e.message || String(e)));
+      }
+    }
+    repoOut.textContent = '';
+    cards.forEach((c) => repoOut.appendChild(c));
+    repoOut.appendChild(h('p', 'rp-note', '※ GitHubの公開情報を読んだ目安です (何も書き換えません)。軽くし忘れは python shrink.py --dry で正確に確認できます。'));
+    if (btn) btn.disabled = false;
+    repoBusy = false;
+  }
+  on('dev-repos', runRepos);
   on('dev-reset', () => {
     if (!window.confirm('この端末に保存した設定 (曲・壁紙・透明度・音量など) をすべて消します。よろしいですか?')) return;
     try {
@@ -2967,6 +3178,9 @@ def dev_panel_html() -> str:
         f'<div class="dev-lock" id="dev-lock">{lock_inner}</div>'
         '<div class="dev-body" id="dev-body" hidden><h2>開発者機能</h2>'
         '<div class="sw"><span class="sw-t">この版のID</span><code class="dev-code" id="dev-build">-</code></div>'
+        '<div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span>'
+        '<button type="button" class="tgl" id="dev-repos">調べる</button></div>'
+        '<div id="dev-repo-out"></div>'
         '<div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span>'
         '<button type="button" class="tgl" id="dev-recount">解除</button></div>'
         '<div class="sw"><span class="sw-t">保存した設定をすべて消す</span>'
@@ -2978,10 +3192,47 @@ def dev_panel_html() -> str:
     )
 
 
+# 開発者機能の「リポジトリの容量と中身」で調べる先。空なら siryou_url.txt (osaito- の場所) から自動で決める
+DEV_REPO_MAIN = ""       # 例: "ユーザー名/ユーザー名.github.io"
+DEV_REPO_SIRYOU = ""     # 例: "ユーザー名/osaito-"
+
+
+def _dev_pages_used() -> list:
+    """pages フォルダの .html が使っている siryou のファイル名 (サイト本体のHTMLには出てこないので、ここで拾う)"""
+    from urllib.parse import unquote
+    names = set()
+    if PAGES_DIR.is_dir():
+        for f in PAGES_DIR.rglob("*.htm*"):
+            try:
+                txt = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for m in re.finditer(r"siryou/([^\"'\s<>)?#&\\]+)", txt):
+                names.add(unquote(m.group(1)))
+    return sorted(names)
+
+
+def dev_info() -> dict:
+    external = SIRYOU_BASE.startswith(("http://", "https://"))
+    main, sub = DEV_REPO_MAIN, DEV_REPO_SIRYOU
+    m = re.match(r"https?://([^./]+)\.github\.io/([^/]+)/", SIRYOU_BASE + "/")
+    if external and m:
+        sub = sub or f"{m.group(1)}/{m.group(2)}"
+        main = main or f"{m.group(1)}/{m.group(1)}.github.io"
+    repos = []
+    if main:
+        repos.append({"label": "本体", "full": main, "role": "main"})
+    if sub and external:
+        repos.append({"label": "osaito- (siryou)", "full": sub, "role": "siryou"})
+    return {"repos": repos, "external": external, "base": SIRYOU_BASE, "pages_used": _dev_pages_used()}
+
+
 def dev_tag() -> str:
     c = dev_cfg()
     j = json.dumps(c, ensure_ascii=False) if c else "null"
-    return f'<script type="application/json" id="dev-cfg">{j}</script>\n<script>{DEV_JS}</script>'
+    i = json.dumps(dev_info(), ensure_ascii=False).replace("</", "<\\/")
+    return (f'<script type="application/json" id="dev-cfg">{j}</script>\n'
+            f'<script type="application/json" id="dev-info">{i}</script>\n<script>{DEV_JS}</script>')
 
 
 def ensure_gitignore() -> None:
