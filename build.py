@@ -45,7 +45,7 @@ COLS, ROWS = 22, 40  # (JSなしモード用) エフェクト用マス目の数
 # True : ブルアカ風のタップ/なぞりエフェクト。書き出すindex.htmlの中にJavaScriptが入る
 #        (あなたが触るのは build.py だけ。JSファイルを別に用意する必要はない)
 # False: JSなし。CSSだけのマス目エフェクト(タッチのなぞりは出にくい)
-ENABLE_JS_EFFECT = True
+ENABLE_JS_EFFECT = False
 
 # ---------- 壁紙 ----------
 # index.html と同じ階層の siryou フォルダに壁紙を置く。
