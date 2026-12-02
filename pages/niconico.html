@@ -63,7 +63,7 @@ button{font:inherit;cursor:pointer}
 
 <div class="card">
   <div id="stage" class="stage">
-    <img id="hq" src="../siryou/nikoniko.jpg" alt="ニコニコ本社" draggable="false">
+    <img id="hq" src="https://xdnet311491.github.io/osaito-/siryou/nikoniko.jpg" alt="ニコニコ本社" draggable="false">
     <div id="debris" aria-hidden="true"></div>
     <canvas id="fx" aria-hidden="true"></canvas>
     <div id="flash" aria-hidden="true"></div>
@@ -91,7 +91,7 @@ button{font:inherit;cursor:pointer}
 (() => {
   'use strict';
   // ================= 設定 =================
-  const IMG_FILE = '../siryou/nikoniko.jpg';        // 画像の場所 (pages フォルダから見た位置)
+  const IMG_FILE = 'https://xdnet311491.github.io/osaito-/siryou/nikoniko.jpg';  // 画像の場所 (osaito- リポジトリの siryou)
   const GLOBAL_COUNTER = true;                      // true: 「みんなの累計」を出す (外部の数え上げサービス abacus を使う) / false: 出さない
   const GLOBAL_NS = 'xdnet311491-xdnet311491-github-io';  // サイトの訪問者カウンターと同じ名前空間
   const GLOBAL_KEY = 'niconico-explosions';         // 累計用のキー (サイトの訪問者数とは別カウンター)
@@ -122,7 +122,7 @@ button{font:inherit;cursor:pointer}
     usedPlaceholder = true;
     hq.src = PLACEHOLDER;
     note.hidden = false;
-    note.textContent = '※ ' + IMG_FILE.replace('../', '') + ' が見つからないので、仮の絵を出しています。siryou フォルダに nikoniko.jpg を置いてください。';
+    note.textContent = '※ ' + IMG_FILE.split('/').pop() + ' が見つからないので、仮の絵を出しています。siryou フォルダに ' + IMG_FILE.split('/').pop() + ' を置いてください。';
   });
 
   // ---------- 音 (その場で作る。音声ファイルは不要) ----------

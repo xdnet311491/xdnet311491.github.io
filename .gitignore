@@ -5,3 +5,4 @@ __pycache__/
 dev_password.txt
 env.txt
 .siryou_repo/
+siryou/
