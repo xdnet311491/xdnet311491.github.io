@@ -1,1 +1,10 @@
+(旧)https://script.google.com/macros/s/AKfycbyEWK7fZ6VW5ONH9mXE6j1mEYDpta8cVZA6VrQ3KKb30zOWNp_TEjYfVbHm1xugNtu60Q/exec
+
+(新)
 https://script.google.com/macros/s/AKfycbyEWK7fZ6VW5ONH9mXE6j1mEYDpta8cVZA6VrQ3KKb30zOWNp_TEjYfVbHm1xugNtu60Q/exec
+
+(ライブラリ)
+https://script.google.com/macros/library/d/1jl5L0fWnNfIEDXYFUqoU6RtfO1omR4qohiFQixmrMbvFa32vcyl0h5bM/2
+
+(デプロイID)
+AKfycbyEWK7fZ6VW5ONH9mXE6j1mEYDpta8cVZA6VrQ3KKb30zOWNp_TEjYfVbHm1xugNtu60Q
