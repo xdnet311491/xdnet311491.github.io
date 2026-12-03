@@ -660,7 +660,8 @@ UPDATE_JS = r"""
 })();
 """
 
-# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出して、音声選択の画面 (「現在閉鎖中です」) に戻す
+# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出して、0秒で曲を止めて「現在閉鎖中です」の全画面にする
+# ・ページ移動 (読み込み直し) は自動ではしない。閉鎖が解除されたら「入場画面にもどる」ボタンを出し、押すと読み込み直す (GAS の中でも確実に動くように)
 # ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る
 # ・管理者 (開発者機能のパスワードを入れた人) は追い出さない。入場前の画面 (perm-on) のあいだは何もしない
 CLOSE_CSS = """
@@ -670,6 +671,10 @@ CLOSE_CSS = """
 .cls b{font-size:clamp(1.3rem,5vw,2rem);letter-spacing:.12em}
 .cls span{font-size:clamp(1rem,3.6vw,1.4rem);color:var(--glow);font-variant-numeric:tabular-nums}
 .cls small{color:var(--dim)}
+.cls.lock{background:#050711}
+.cls button{appearance:none;font:inherit;cursor:pointer;margin-top:.6rem;padding:.7rem 2.2rem;border:0;border-radius:999px;
+  background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f;font-weight:900;letter-spacing:.2em;animation:cls-in .4s ease both}
+.cls button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 """
 
 CLOSE_JS = r"""
@@ -677,6 +682,12 @@ CLOSE_JS = r"""
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
+  // 再生された音声を覚えておく (閉鎖の0秒で、流れている曲を止めるため)
+  const media = [];
+  try {
+    const rawPlay = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { try { media.push(this); } catch (e) { /* 何もしない */ } return rawPlay.apply(this, arguments); };
+  } catch (e) { /* 何もしない */ }
   const isAdmin = () => {
     try {
       const c = JSON.parse(document.getElementById('dev-cfg').textContent);
@@ -706,7 +717,7 @@ CLOSE_JS = r"""
     box.setAttribute('role', 'alert');
     const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
     const n = document.createElement('span');
-    const sm = document.createElement('small'); sm.textContent = '音声選択の画面に戻ります';
+    const sm = document.createElement('small'); sm.textContent = '曲を止めて、閉鎖中の画面になります';
     box.append(t, n, sm);
     document.body.append(box);
     let left = 3;
@@ -717,8 +728,44 @@ CLOSE_JS = r"""
       if (left > 0) { paint(); return; }
       clearInterval(iv);
       n.textContent = 'あと 0 秒';
-      location.replace(location.pathname + '?c=' + Date.now());   // 読み込み直し = 音声選択の画面 (閉鎖中の表示) に戻る
+      lockDown(box, t, n, sm);
     }, 1000);
+  }
+  // 0秒: 曲を止めて「現在閉鎖中です」の全画面にする。ページ移動はしない。
+  // 解除されたら「入場画面にもどる」ボタンを出す (押したときに読み込み直す = 入場前の画面に戻る)
+  function lockDown(box, t, n, sm) {
+    try { media.forEach((m) => { try { m.pause(); } catch (e) { /* 何もしない */ } }); } catch (e) { /* 何もしない */ }
+    document.querySelectorAll('audio,video').forEach((m) => { try { m.pause(); } catch (e) { /* 何もしない */ } });
+    box.classList.add('lock');
+    t.textContent = '現在閉鎖中です';
+    n.textContent = '';
+    sm.textContent = '開放されると、ここにボタンが出ます';
+    let done = false;
+    const poll = async () => {
+      if (done) return;
+      try {
+        const a = await closedNow('version.json', false);
+        const b = await closedNow('closed.json', true);
+        if (!(a || b)) { reopen(); return; }
+      } catch (e) { /* つながらないときは、次の確認を待つ */ }
+    };
+    const reopen = () => {
+      if (done) return;
+      done = true;
+      clearInterval(pv);
+      t.textContent = '開放されました';
+      sm.textContent = '';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '入場画面にもどる';
+      btn.addEventListener('click', () => {
+        location.replace(location.pathname + '?c=' + Date.now());   // 読み込み直し = 入場前の画面に戻る
+      });
+      box.append(btn);
+      btn.focus({ preventScroll: true });
+    };
+    const pv = setInterval(poll, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
   }
   timer = setInterval(check, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
