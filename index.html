@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="6dfab64606df">
+<meta name="build-id" content="14accb7b9fd4">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -144,7 +144,9 @@ html.perm-on .perm{display:flex}
 /* 左の文字が読めるように、左端をうっすら暗くする (背景といっしょに塗られる) */
 .perm-bg::after{content:"";position:absolute;inset:0;
   background:linear-gradient(90deg,rgba(3,5,14,.82) 0%,rgba(3,5,14,.55) 38%,rgba(3,5,14,0) 72%)}
-.perm.go .perm-bg{animation:perm-paint .5s ease-out forwards}
+.perm.go .perm-bg{animation:perm-paint .5s ease-out forwards,perm-pull 1.8s cubic-bezier(.2,.7,.3,1) forwards;will-change:transform}
+/* 背景が変わったら (自動でもクリックでも)、新しい絵が少し寄った状態から、ゆっくり引いて元の大きさに収まる */
+@keyframes perm-pull{from{transform:scale(1.07)}to{transform:scale(1)}}
 @keyframes perm-paint{from{-webkit-mask-position:100% 100%;mask-position:100% 100%}to{-webkit-mask-position:0 0;mask-position:0 0}}
 /* 立ち絵: 倒れた状態で画面の外から、回転しながら起き上がって、バウンドして定位置へ。背景のペイント(0.5秒)が終わってから始まる */
 .perm-chara{position:absolute;right:0;bottom:0;height:min(88vh,960px);width:auto;max-width:58vw;
@@ -519,28 +521,43 @@ main input[type=password]{pointer-events:auto}
   <script>(function(){var p=document.currentScript.parentNode,done=false;
     function go(){if(!done){done=true;p.classList.add('go');cycle()}}
     var F=["https://xdnet311491.github.io/osaito-/siryou/haikei.png", "https://xdnet311491.github.io/osaito-/siryou/tatie.png"],A=["https://xdnet311491.github.io/osaito-/siryou/haikei.png", "https://xdnet311491.github.io/osaito-/siryou/haikei1.png", "https://xdnet311491.github.io/osaito-/siryou/haikei2.png", "https://xdnet311491.github.io/osaito-/siryou/haikei3.png", "https://xdnet311491.github.io/osaito-/siryou/haikei4.png", "https://xdnet311491.github.io/osaito-/siryou/haikei5.png", "https://xdnet311491.github.io/osaito-/siryou/haikei6.png", "https://xdnet311491.github.io/osaito-/siryou/haikei7.png", "https://xdnet311491.github.io/osaito-/siryou/haikei8.png", "https://xdnet311491.github.io/osaito-/siryou/haikei9.png", "https://xdnet311491.github.io/osaito-/siryou/haikei10.png", "https://xdnet311491.github.io/osaito-/siryou/haikei11.png", "https://xdnet311491.github.io/osaito-/siryou/haikei12.png", "https://xdnet311491.github.io/osaito-/siryou/haikei13.png"],MS=5000,n=F.length;
+    var k=0,tm=0,busy=false;
+    function alive(){return p.isConnected&&!p.classList.contains('gone')}
+    // 次の背景へ。自動 (manual=false) でも、背景のクリック/タップ (manual=true) でも、同じペイント+引きの動きで切り替わる
+    function step(manual){
+      if(busy||A.length<2||!alive())return;
+      busy=true;clearTimeout(tm);
+      var j=(k+1)%A.length,u=A[j],i=new Image();
+      function show(){
+        if(!alive()){busy=false;return}
+        k=j;
+        var d=document.createElement('div');d.className='perm-bg';d.setAttribute('aria-hidden','true');
+        d.style.backgroundImage='url("'+u+'")';
+        var old=p.querySelectorAll('.perm-bg');p.appendChild(d);
+        setTimeout(function(){for(var q=0;q<old.length;q++)if(old[q].parentNode)old[q].remove()},650);
+        setTimeout(function(){busy=false},550);   // ペイント中の連打は受け付けない
+        if(!matchMedia('(prefers-reduced-motion: reduce)').matches)tm=setTimeout(auto,MS);   // 次の自動切り替えは、切り替わった時点から数え直す
+      }
+      i.onload=show;
+      i.onerror=function(){k=j;busy=false;tm=setTimeout(auto,500)};   // 読めない画像は飛ばす
+      i.src=u;
+    }
+    function auto(){
+      if(!alive())return;
+      if(document.hidden){tm=setTimeout(auto,500);return}
+      step(false);
+    }
     function cycle(){
       if(A.length<2||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-      var k=0;
-      function next(){
-        if(!p.isConnected||p.classList.contains('gone'))return;
-        if(document.hidden){setTimeout(next,500);return}
-        var j=(k+1)%A.length,u=A[j],i=new Image(),t=Date.now();
-        function show(){
-          if(!p.isConnected||p.classList.contains('gone'))return;
-          k=j;
-          var d=document.createElement('div');d.className='perm-bg';d.setAttribute('aria-hidden','true');
-          d.style.backgroundImage='url("'+u+'")';
-          var old=p.querySelectorAll('.perm-bg');p.appendChild(d);
-          setTimeout(function(){for(var q=0;q<old.length;q++)if(old[q].parentNode)old[q].remove()},650);
-          setTimeout(next,MS);
-        }
-        i.onload=show;
-        i.onerror=function(){k=j;setTimeout(next,500)};   // 読めない画像は飛ばす
-        i.src=u;
-      }
-      setTimeout(next,MS);
+      tm=setTimeout(auto,MS);
     }
+    // 背景をクリック / タップすると、次の背景へ (ボタン・入力欄・リンク・管理者タブの上は除く)
+    p.addEventListener('click',function(e){
+      if(!done||A.length<2)return;
+      var t=e.target;
+      if(t&&t.closest&&t.closest('button,input,a,label,.perm-adm'))return;
+      step(true);
+    });
     if(!n){go();return}
     F.forEach(function(u){var i=new Image();i.onload=i.onerror=function(){if(--n<=0)go()};i.src=u});
     setTimeout(go,4000)})()</script>
