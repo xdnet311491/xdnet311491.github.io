@@ -42,6 +42,10 @@ VERSION_FILE = BASE / "version.json"
 # ※ 一般の方への開放は、False に戻して build.py を実行 → push します。
 SITE_CLOSED = False
 
+# サイトに入っている人に、閉鎖されるまでに右下の「お知らせ」で出すカウントダウンの長さ (秒)。60 = 約1分
+# (「サイトを閉鎖する」ボタンで閉鎖したとき、入っている人がそれに気づいてから 0 までこの秒数かけて減る。まだ入っていない人はすぐ閉鎖画面)
+CLOSE_COUNT_SEC = 60
+
 SITE_TITLE = "xdnet311491/internet archive☆"
 COLS, ROWS = 22, 40  # (JSなしモード用) エフェクト用マス目の数
 
@@ -663,7 +667,9 @@ UPDATE_JS = r"""
 })();
 """
 
-# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出し、0秒で曲を止めて、入場前の閉鎖画面と同じ見た目の「現在閉鎖中です」を出す
+# サイトに入っている最中に閉鎖されたら、右下に「お知らせ: まもなく閉鎖されます (あと 1:00 から減っていく)」を出し、0秒で曲を止めて、入場前の閉鎖画面と同じ見た目の「現在閉鎖中です」を出す
+# ・カウントダウンの途中で閉鎖が取り消されたら (開放されたら)、お知らせは何もせず右へ引っ込む
+# ・カウントダウンの長さは CLOSE_COUNT_SEC (秒) で変える
 # ・開放されたら「お待たせいたしました / 開放されました」に変わり、「戻る」ボタンが出る。押すとサイトに戻る (ページ移動も読み込み直しもしない。止めた曲もまた流れる)
 # ・この閉鎖画面にも、左端の「管理者」タブがある (パスワードは入場前の画面と同じ dev_password.txt)。通ると、開放を待たずにサイトに戻れる
 # ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る (閉鎖画面のあいだは5秒ごと)
@@ -673,13 +679,26 @@ CLOSE_CSS = """
   background:rgba(5,8,28,.88);color:var(--ink);padding:1.5rem;animation:cls-in .4s ease both}
 @keyframes cls-in{from{opacity:0}}
 .cls b{font-size:clamp(1.3rem,5vw,2rem);letter-spacing:.12em}
-.cls span{font-size:clamp(1rem,3.6vw,1.4rem);color:var(--glow);font-variant-numeric:tabular-nums}
 .cls small{color:var(--dim)}
 .cls.lock{background:#050711}
 .cls button{appearance:none;font:inherit;cursor:pointer;margin-top:.6rem;padding:.7rem 2.2rem;border:0;border-radius:999px;
   background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f;font-weight:900;letter-spacing:.2em}
 .cls button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
-/* 0秒で出る「現在閉鎖中です」の全画面: 入場前の閉鎖画面 (.perm) の複製。カウントダウンの上に重ねる */
+/* 右下に出る「お知らせ」(まもなく閉鎖されます + カウントダウン) */
+.cls-toast{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:max(1rem,env(safe-area-inset-bottom));z-index:320;
+  width:min(21rem,calc(100vw - 2rem));padding:.9rem 1.1rem 1.1rem;overflow:hidden;color:var(--ink);
+  border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:12px;background:rgba(10,14,42,.94);
+  box-shadow:0 8px 30px rgba(0,0,0,.55);animation:cls-toast-in .5s cubic-bezier(.22,.8,.3,1) both}
+.cls-toast.out{animation:cls-toast-out .4s cubic-bezier(.55,0,.95,.45) both}
+@keyframes cls-toast-in{from{opacity:0;transform:translate(1.5rem,1.5rem)}to{opacity:1;transform:none}}
+@keyframes cls-toast-out{from{opacity:1;transform:none}to{opacity:0;transform:translateX(120%)}}
+.cls-toast .k{display:block;color:var(--glow);font-size:.78rem;font-weight:700;letter-spacing:.4em}
+.cls-toast b{display:block;margin:.35rem 0 .1rem;font-size:1.1rem;letter-spacing:.06em}
+.cls-toast .n{display:block;font-size:1.8rem;font-weight:900;color:var(--glow);font-variant-numeric:tabular-nums;letter-spacing:.05em}
+.cls-toast small{display:block;margin-top:.2rem;color:var(--dim);font-size:.8rem;line-height:1.5}
+.cls-toast .bar{position:absolute;left:0;bottom:0;width:100%;height:3px;background:var(--gold);transform-origin:left}
+@media (prefers-reduced-motion:reduce){.cls-toast,.cls-toast.out{animation:none}}
+/* 0秒で出る「現在閉鎖中です」の全画面: 入場前の閉鎖画面 (.perm) の複製 */
 .perm.relock{display:flex;z-index:310}
 """
 
@@ -688,6 +707,7 @@ CLOSE_JS = r"""
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
+  const COUNT_SEC = __CLOSE_COUNT__;   // 「まもなく閉鎖されます」のカウントダウン (秒)。build.py の CLOSE_COUNT_SEC
   // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
   let notice = false;
   const NOTE = { h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください' };
@@ -736,28 +756,57 @@ CLOSE_JS = r"""
   function show() {
     shown = true;
     clearInterval(timer);
-    const box = document.createElement('div');
-    box.className = 'cls';
-    box.setAttribute('role', 'alert');
+    // 右下の「お知らせ」。ここにカウントダウンを出す (入っている人はそのまま操作できる)
+    const toast = document.createElement('div');
+    toast.className = 'cls-toast';
+    toast.setAttribute('role', 'alert');
+    const k = document.createElement('span'); k.className = 'k'; k.textContent = 'お知らせ';
     const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
-    const n = document.createElement('span');
-    const sm = document.createElement('small'); sm.textContent = '曲を止めて、閉鎖中の画面になります';
-    box.append(t, n, sm);
-    document.body.append(box);
-    let left = 3;
-    const paint = () => { n.textContent = 'あと ' + left + ' 秒'; };
-    paint();
-    const iv = setInterval(() => {
-      left--;
-      if (left > 0) { paint(); return; }
+    const n = document.createElement('span'); n.className = 'n'; n.setAttribute('aria-hidden', 'true');
+    const sm = document.createElement('small'); sm.textContent = 'カウントダウンが 0 になると、曲が止まって閉鎖中の画面になります';
+    const bar = document.createElement('i'); bar.className = 'bar';
+    toast.append(k, t, n, sm, bar);
+    document.body.append(toast);
+    const total = COUNT_SEC * 1000;
+    const end = Date.now() + total;   // 端末の時計が止まっても (裏タブなど) 残り時間がずれないよう、終わりの時刻で数える
+    const fmt = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+    let iv = null, over = false, lastPoll = Date.now();
+    const dismiss = () => { toast.classList.add('out'); setTimeout(() => toast.remove(), 450); };
+    const finish = () => {
+      over = true;
       clearInterval(iv);
-      n.textContent = 'あと 0 秒';
-      lockDown(box, t, n, sm);
-    }, 1000);
+      document.removeEventListener('visibilitychange', tick);
+    };
+    // カウントダウンのあいだも 5 秒ごとに見て、閉鎖が取り消されていたら何もせず引っ込む
+    const recheck = async () => {
+      try {
+        const a = await closedNow('version.json', false);
+        const b = await closedNow('closed.json', true);
+        if (over) return;
+        if (!(a || b)) {
+          finish(); dismiss();
+          shown = false;
+          timer = setInterval(check, 10000);
+        }
+      } catch (e) { /* つながらないときは、そのままカウントダウンを続ける */ }
+    };
+    function tick() {
+      if (over) return;
+      const ms = end - Date.now();
+      const left = Math.max(0, Math.ceil(ms / 1000));
+      n.textContent = 'あと ' + fmt(left);
+      bar.style.transform = 'scaleX(' + Math.max(0, Math.min(1, ms / total)) + ')';
+      if (ms <= 0) { finish(); dismiss(); lockDown(); return; }
+      if (Date.now() - lastPoll >= 5000) { lastPoll = Date.now(); recheck(); }
+    }
+    tick();
+    iv = setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
   }
   // 0秒: 曲を止めて、入場前の閉鎖画面と同じ見た目 (背景・立ち絵・「現在閉鎖中です」・左端の「管理者」) を出す。ページ移動も読み込み直しもしない。
   // 開放されたら「お待たせいたしました」と「戻る」ボタンを出し、押すとサイトに戻る (止めた曲もまた流れる)
-  function lockDown(box, t, n, sm) {
+  function lockDown() {
+    let box = null, t = null, sm = null;   // 入場前の閉鎖画面が無いときだけ使う、予備の全画面
     const playing = [];
     const collect = (m) => { if (m && !m.paused && playing.indexOf(m) < 0) playing.push(m); };
     try { media.forEach(collect); } catch (e) { /* 何もしない */ }
@@ -794,26 +843,34 @@ CLOSE_JS = r"""
         ns.textContent = oldScript.textContent;
         scr.append(ns);   // 入場前の画面と同じく、背景が次々に塗り替わる
       }
-      setTimeout(() => box.remove(), 800);   // 閉鎖画面が出きってから、カウントダウンを外す
     } else {
-      box.classList.add('lock');
+      box = document.createElement('div');
+      box.className = 'cls lock';
+      box.setAttribute('role', 'alert');
+      t = document.createElement('b'); sm = document.createElement('small');
       t.textContent = notice ? NOTE.h : '現在閉鎖中です';
-      n.textContent = '';
       sm.textContent = notice ? NOTE.s : '開放されると、「戻る」ボタンが出ます';
+      box.append(t, sm);
+      document.body.append(box);
     }
 
     let done = false, opened = false;
     const resume = (m) => { try { const r = m.play(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* 何もしない */ } };
     // サイトに戻る (「戻る」ボタン / 管理者パスワード)
-    const enterSite = () => {
+    // flee が true (「戻る」ボタン) のときは、入場前の画面と同じく、文字・ボタンが上から順に右へ逃げてから画面が消える
+    const enterSite = (flee) => {
       if (done) return;
       done = true;
       clearInterval(pv);
       document.removeEventListener('visibilitychange', onVis);
-      if (scr) { scr.classList.add('gone'); setTimeout(() => scr.remove(), 700); } else { box.remove(); }
       playing.forEach(resume);
-      shown = false;   // また閉鎖されたら、もう一度出せるようにする
-      timer = setInterval(check, 10000);
+      const leave = () => {
+        if (scr) { scr.classList.add('gone'); setTimeout(() => scr.remove(), 700); } else if (box) { box.remove(); }
+        shown = false;   // また閉鎖されたら、もう一度出せるようにする
+        timer = setInterval(check, 10000);
+      };
+      const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (flee === true && scr && !calm) { scr.classList.add('leaving'); setTimeout(leave, 700); } else { leave(); }
     };
     // 開放されたとき: 文言を変えて「戻る」ボタンを出す
     const offerBack = () => {
@@ -823,7 +880,7 @@ CLOSE_JS = r"""
       document.removeEventListener('visibilitychange', onVis);
       const gb = document.createElement('button');
       gb.type = 'button';
-      gb.addEventListener('click', enterSite, { once: true });
+      gb.addEventListener('click', () => enterSite(true), { once: true });
       if (scr) {
         // 入場前の画面と同じ動き: 閉鎖中の文言もボタンも管理者タブも右へそそくさと逃げて、
         // そのあと「お待たせいたしました」と「戻る」ボタンが、左から流れるように出てくる
@@ -3880,7 +3937,7 @@ DEV_JS = r"""
     if (clBusy) return;
     if (clNow === null || clBuild) { if (clMsg) clMsg.textContent = ''; await refreshClose(); return; }
     const want = !clNow;
-    if (!window.confirm(want ? 'サイトを閉鎖します。入場画面に「現在閉鎖中です」と出て、一般の方は入れなくなります。よろしいですか?'
+    if (!window.confirm(want ? 'サイトを閉鎖します。入場前の方には「現在閉鎖中です」と出て入れなくなり、いま入っている方には右下に「まもなく閉鎖されます」のお知らせ (約1分のカウントダウン) が出ます。よろしいですか?'
                              : 'サイトを開放します。一般の方が入れるようになります。よろしいですか?')) return;
     clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
@@ -4568,7 +4625,7 @@ def build_page() -> str:
         fx_html += f"\n<script>{UPDATE_JS}</script>"
     if ENABLE_JS_EFFECT:
         extra_css += CLOSE_CSS
-        fx_html += f"\n<script>{CLOSE_JS}</script>"
+        fx_html += "\n<script>" + CLOSE_JS.replace("__CLOSE_COUNT__", str(max(1, int(CLOSE_COUNT_SEC)))) + "</script>"
     if op:
         extra_css += OP_CSS
         gate = f'<label class="gate has-op" for="enter">\n  {motion_html()}\n  {op}\n  {HINT_HTML}\n</label>'
