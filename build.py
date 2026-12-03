@@ -13,6 +13,8 @@
   index.html      ← build.py が自動で作る(手で編集しない)
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
   closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンが GitHub 上に作る。中が {"closed": true} だと閉鎖扱い ({"closed": false} か無いと公開)
+                    {"closed": true, "notice": true} は「閉鎖解除の予告中」(開発者機能の「サイトの閉鎖解除を予告する」ボタン)。閉鎖画面が
+                    「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変わる (閉鎖はそのまま)
                     ※ ボタンはGitHubに直接書き込むので、次に push する前に git pull しておく (watch.py 任せなら、エラーが出たときだけ git pull)
 
 使い方:
@@ -686,6 +688,23 @@ CLOSE_JS = r"""
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
+  // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
+  let notice = false;
+  const NOTE = { h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください' };
+  // 文言を差し替えて、左から右へ流れるように出し直す (入場前の画面と同じ動き)
+  function wipeText(el, text) {
+    if (!el || el.textContent === text) return;
+    el.textContent = text;
+    try {
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (el.animate) {
+        if (el.__chg) el.__chg.cancel();
+        el.__chg = el.animate(
+          [{ opacity: 0, clipPath: 'inset(-30px 100% -30px -30px)' }, { opacity: 1, clipPath: 'inset(-30px -30px -30px -30px)' }],
+          { duration: 600, easing: 'cubic-bezier(.22,.8,.3,1)' });
+      }
+    } catch (e) { /* 動きが付けられない環境では、文言だけ変わる */ }
+  }
   // 再生された音声を覚えておく (閉鎖の0秒で流れている曲を止めて、開放されたらまた流すため)
   const media = [];
   try {
@@ -700,9 +719,10 @@ CLOSE_JS = r"""
   };
   async function closedNow(url, optional) {
     const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
-    if (optional && r.status === 404) return false;
+    if (optional && r.status === 404) { if (url === 'closed.json') notice = false; return false; }
     if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
+    if (url === 'closed.json') notice = !!(j && j.notice);
     return !!(j && j.closed);
   }
   async function check() {
@@ -759,8 +779,8 @@ CLOSE_JS = r"""
       scr.querySelectorAll('script').forEach((e) => e.remove());
       scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
       const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
-      if (h) h.textContent = '現在閉鎖中です';
-      if (s) s.textContent = '閉鎖解除後、サイトに戻れます';
+      if (h) h.textContent = notice ? NOTE.h : '現在閉鎖中です';
+      if (s) s.textContent = notice ? NOTE.s : '閉鎖解除後、サイトに戻れます';
       if (st) st.hidden = true;
       adm = scr.querySelector('.perm-adm');
       if (adm) {
@@ -777,9 +797,9 @@ CLOSE_JS = r"""
       setTimeout(() => box.remove(), 800);   // 閉鎖画面が出きってから、カウントダウンを外す
     } else {
       box.classList.add('lock');
-      t.textContent = '現在閉鎖中です';
+      t.textContent = notice ? NOTE.h : '現在閉鎖中です';
       n.textContent = '';
-      sm.textContent = '開放されると、「戻る」ボタンが出ます';
+      sm.textContent = notice ? NOTE.s : '開放されると、「戻る」ボタンが出ます';
     }
 
     let done = false, opened = false;
@@ -819,6 +839,7 @@ CLOSE_JS = r"""
           scr.classList.remove('leaving');
           gb.focus({ preventScroll: true });
         };
+        scr.querySelectorAll('.perm-t,.perm-s').forEach((e) => { if (e.__chg) { try { e.__chg.cancel(); } catch (x) { /* 何もしない */ } } });
         if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) swap();
         else { scr.classList.add('leaving'); setTimeout(swap, 700); }
       } else {
@@ -829,12 +850,20 @@ CLOSE_JS = r"""
         gb.focus({ preventScroll: true });
       }
     };
+    // 予告中 (まもなく入場できます) ⇔ 通常 (現在閉鎖中です) の切り替え。変わったときだけ、文字が左から流れて出し直される
+    const applyNotice = () => {
+      if (done || opened) return;
+      const H = notice ? NOTE.h : '現在閉鎖中です';
+      const S = notice ? NOTE.s : (scr ? '閉鎖解除後、サイトに戻れます' : '開放されると、「戻る」ボタンが出ます');
+      if (scr) { wipeText(scr.querySelector('.perm-t'), H); wipeText(scr.querySelector('.perm-s'), S); }
+      else { t.textContent = H; sm.textContent = S; }
+    };
     const poll = async () => {
       if (done || opened) return;
       try {
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
-        if (!(a || b)) offerBack();
+        if (!(a || b)) offerBack(); else applyNotice();
       } catch (e) { /* つながらないときは、次の確認を待つ */ }
     };
     const onVis = () => { if (!document.hidden) poll(); };
@@ -1905,12 +1934,29 @@ SOUND_JS = r"""
       const SKEY = 'osaito-dev-ok';
       let isAdmin = false;
       let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
-      const set = (ok, head, subText, note) => {
+      // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は「まもなく入場できます」に変わる
+      let notice = false, shownNotice = false;
+      // 文言を差し替える。anim が true のときは、左から右へ流れるように出し直す (入場アニメと同じ動き)
+      const put = (el, text, anim) => {
+        if (!el || el.textContent === text) return;
+        el.textContent = text;
+        if (!anim) return;
+        try {
+          if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          if (el.animate) {
+            if (el.__chg) el.__chg.cancel();
+            el.__chg = el.animate(
+              [{ opacity: 0, clipPath: 'inset(-30px 100% -30px -30px)' }, { opacity: 1, clipPath: 'inset(-30px -30px -30px -30px)' }],
+              { duration: 600, easing: 'cubic-bezier(.22,.8,.3,1)' });
+          }
+        } catch (e) { /* 動きが付けられない環境では、文言だけ変わる */ }
+      };
+      const set = (ok, head, subText, note, anim) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
-        if (h2) h2.textContent = ok ? orig.h : '現在閉鎖中です';
-        if (sub) sub.textContent = ok ? orig.s : '閉鎖解除後、サイトに入れます';
+        put(h2, ok ? orig.h : (notice ? 'まもなく入場できます' : '現在閉鎖中です'), anim);
+        put(sub, ok ? orig.s : (notice ? '閉鎖解除までもうしばらくお待ちください' : '閉鎖解除後、サイトに入れます'), anim);
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
@@ -1959,9 +2005,10 @@ SOUND_JS = r"""
       // 404 (ファイルなし) は「閉鎖していない」。それ以外で読めないときはエラー扱い
       const readClosed = async (url, ctl, optional) => {
         const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
-        if (optional && r.status === 404) return false;
+        if (optional && r.status === 404) { if (url === 'closed.json') notice = false; return false; }
         if (!r.ok) throw new Error('http ' + r.status);
         const j = await r.json();
+        if (url === 'closed.json') notice = !!(j && j.notice);
         return !!(j && j.closed);
       };
       if (location.protocol === 'file:') { if (yes) yes.focus({ preventScroll: true }); return; }
@@ -1981,7 +2028,10 @@ SOUND_JS = r"""
           } finally { clearTimeout(to); }
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
-            set(false, '現在閉鎖中です', '開放後にお越しください', '');
+            // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
+            const swapAnim = waiting && notice !== shownNotice;
+            shownNotice = notice;
+            set(false, '現在閉鎖中です', '開放後にお越しください', '', swapAnim);
             if (adm) adm.hidden = false;
             waiting = true;
           } else {
@@ -3748,7 +3798,8 @@ DEV_JS = r"""
   const clMsg = document.getElementById('dev-close-msg'), clTok = document.getElementById('dev-gh-token');
   const clTokOk = document.getElementById('dev-gh-state');
   const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
-  let clBusy = false, clNow = null, clBuild = false;
+  let clBusy = false, clNow = null, clBuild = false, clNotice = false;
+  const nState = document.getElementById('dev-notice-state'), nBtn = document.getElementById('dev-notice-toggle');
 
   function mainRepo() {
     const m = location.hostname.match(/^([^.]+)\.github\.io$/);
@@ -3765,8 +3816,21 @@ DEV_JS = r"""
     if (!r.ok) throw new Error('http ' + r.status);
     return r.json();
   }
+  // 「閉鎖解除の予告」ボタンの表示。閉鎖中 (ボタン閉鎖でも build.py の SITE_CLOSED でも) のときだけ押せる
+  function paintNotice() {
+    if (!nBtn || !nState) return;
+    if (clNow === null) { nState.textContent = '確認できません'; nBtn.disabled = true; return; }
+    if (!(clNow || clBuild)) {
+      nState.textContent = '公開中のため使えません';
+      nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
+    }
+    nState.textContent = clNotice ? '予告中 (閉鎖画面に「まもなく入場できます」と表示)' : 'していません';
+    nBtn.textContent = clNotice ? '予告を取り消す' : 'サイトの閉鎖解除を予告する';
+    nBtn.disabled = false;
+  }
   function paintClose() {
     if (clTokOk) clTokOk.textContent = getTok() ? '保存済み' : '未設定';
+    paintNotice();
     if (!clState || !clBtn) return;
     if (clNow === null) { clState.textContent = '状態を確認できませんでした'; clBtn.textContent = '再確認'; return; }
     if (clBuild) {
@@ -3781,13 +3845,16 @@ DEV_JS = r"""
       const a = await readJson('version.json'), b = await readJson('closed.json');
       clBuild = !!(a && a.closed);
       clNow = !!(b && b.closed);
+      clNotice = !!(b && b.notice);
     } catch (e) { clNow = null; }
     paintClose();
   }
   window.__devOpened = refreshClose;
   if (!body.hidden) refreshClose();
 
-  async function putClosed(want) {
+  // closed.json を書き換える。notice が true なら「閉鎖解除の予告中」の印 ("notice": true) も一緒に書く。
+  // 閉鎖する / 開放するときは notice を付けない (= 予告は自動で消える)
+  async function putClosed(want, notice, note) {
     const tok = getTok();
     if (!tok) throw new Error('先に下の「GitHubトークン」を保存してください。');
     const repo = mainRepo();
@@ -3799,7 +3866,9 @@ DEV_JS = r"""
     if (g.status === 200) sha = (await g.json()).sha;
     else if (g.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
     else if (g.status !== 404) throw new Error('GitHubから取れませんでした (' + g.status + ')');
-    const body = { message: want ? 'site: close' : 'site: open', content: btoa(JSON.stringify({ closed: want }) + '\n') };
+    const data = { closed: want };
+    if (notice) data.notice = true;
+    const body = { message: note || (want ? 'site: close' : 'site: open'), content: btoa(JSON.stringify(data) + '\n') };
     if (sha) body.sha = sha;
     const r = await fetch(url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
     if (r.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
@@ -3816,10 +3885,26 @@ DEV_JS = r"""
     clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
       await putClosed(want);
-      clNow = want; paintClose();
+      clNow = want; clNotice = false; paintClose();
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
     } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
     clBusy = false; clBtn.disabled = false;
+  });
+  // 「サイトの閉鎖解除を予告する」: 閉鎖はそのまま、閉鎖画面の文言だけ「まもなく入場できます」に変える (もう一度押すと取り消し)
+  on('dev-notice-toggle', async () => {
+    if (clBusy) return;
+    if (clNow === null || !(clNow || clBuild)) return;
+    const want = !clNotice;
+    if (!window.confirm(want ? '閉鎖画面の文言を「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変えます (閉鎖はそのままです)。よろしいですか?'
+                             : '予告を取り消して、閉鎖画面を「現在閉鎖中です」に戻します。よろしいですか?')) return;
+    clBusy = true; nBtn.disabled = true; if (clBtn) clBtn.disabled = true;
+    if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
+    try {
+      await putClosed(clNow, want, want ? 'site: notice on' : 'site: notice off');
+      clNotice = want; paintClose();
+      if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
+    } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
+    clBusy = false; if (clBtn) clBtn.disabled = false; paintNotice();
   });
   on('dev-gh-save', () => {
     const v = clTok ? clTok.value.trim() : '';
@@ -3864,6 +3949,8 @@ def dev_panel_html() -> str:
         '<div id="dev-repo-out"></div>'
         '<div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span>'
         '<button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div>'
+        '<div class="sw"><span class="sw-t">閉鎖解除の予告: <b id="dev-notice-state">確認中…</b></span>'
+        '<button type="button" class="tgl" id="dev-notice-toggle" disabled>サイトの閉鎖解除を予告する</button></div>'
         '<details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary>'
         '<p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。'
         'Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。'

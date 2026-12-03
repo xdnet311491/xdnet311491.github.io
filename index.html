@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="8b94b9f5c906">
+<meta name="build-id" content="6f40d0413354">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -1047,6 +1047,23 @@ main input[type=password]{pointer-events:auto}
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
+  // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
+  let notice = false;
+  const NOTE = { h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください' };
+  // 文言を差し替えて、左から右へ流れるように出し直す (入場前の画面と同じ動き)
+  function wipeText(el, text) {
+    if (!el || el.textContent === text) return;
+    el.textContent = text;
+    try {
+      if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      if (el.animate) {
+        if (el.__chg) el.__chg.cancel();
+        el.__chg = el.animate(
+          [{ opacity: 0, clipPath: 'inset(-30px 100% -30px -30px)' }, { opacity: 1, clipPath: 'inset(-30px -30px -30px -30px)' }],
+          { duration: 600, easing: 'cubic-bezier(.22,.8,.3,1)' });
+      }
+    } catch (e) { /* 動きが付けられない環境では、文言だけ変わる */ }
+  }
   // 再生された音声を覚えておく (閉鎖の0秒で流れている曲を止めて、開放されたらまた流すため)
   const media = [];
   try {
@@ -1061,9 +1078,10 @@ main input[type=password]{pointer-events:auto}
   };
   async function closedNow(url, optional) {
     const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
-    if (optional && r.status === 404) return false;
+    if (optional && r.status === 404) { if (url === 'closed.json') notice = false; return false; }
     if (!r.ok) throw new Error('http ' + r.status);
     const j = await r.json();
+    if (url === 'closed.json') notice = !!(j && j.notice);
     return !!(j && j.closed);
   }
   async function check() {
@@ -1120,8 +1138,8 @@ main input[type=password]{pointer-events:auto}
       scr.querySelectorAll('script').forEach((e) => e.remove());
       scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
       const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
-      if (h) h.textContent = '現在閉鎖中です';
-      if (s) s.textContent = '閉鎖解除後、サイトに戻れます';
+      if (h) h.textContent = notice ? NOTE.h : '現在閉鎖中です';
+      if (s) s.textContent = notice ? NOTE.s : '閉鎖解除後、サイトに戻れます';
       if (st) st.hidden = true;
       adm = scr.querySelector('.perm-adm');
       if (adm) {
@@ -1138,9 +1156,9 @@ main input[type=password]{pointer-events:auto}
       setTimeout(() => box.remove(), 800);   // 閉鎖画面が出きってから、カウントダウンを外す
     } else {
       box.classList.add('lock');
-      t.textContent = '現在閉鎖中です';
+      t.textContent = notice ? NOTE.h : '現在閉鎖中です';
       n.textContent = '';
-      sm.textContent = '開放されると、「戻る」ボタンが出ます';
+      sm.textContent = notice ? NOTE.s : '開放されると、「戻る」ボタンが出ます';
     }
 
     let done = false, opened = false;
@@ -1180,6 +1198,7 @@ main input[type=password]{pointer-events:auto}
           scr.classList.remove('leaving');
           gb.focus({ preventScroll: true });
         };
+        scr.querySelectorAll('.perm-t,.perm-s').forEach((e) => { if (e.__chg) { try { e.__chg.cancel(); } catch (x) { /* 何もしない */ } } });
         if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) swap();
         else { scr.classList.add('leaving'); setTimeout(swap, 700); }
       } else {
@@ -1190,12 +1209,20 @@ main input[type=password]{pointer-events:auto}
         gb.focus({ preventScroll: true });
       }
     };
+    // 予告中 (まもなく入場できます) ⇔ 通常 (現在閉鎖中です) の切り替え。変わったときだけ、文字が左から流れて出し直される
+    const applyNotice = () => {
+      if (done || opened) return;
+      const H = notice ? NOTE.h : '現在閉鎖中です';
+      const S = notice ? NOTE.s : (scr ? '閉鎖解除後、サイトに戻れます' : '開放されると、「戻る」ボタンが出ます');
+      if (scr) { wipeText(scr.querySelector('.perm-t'), H); wipeText(scr.querySelector('.perm-s'), S); }
+      else { t.textContent = H; sm.textContent = S; }
+    };
     const poll = async () => {
       if (done || opened) return;
       try {
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
-        if (!(a || b)) offerBack();
+        if (!(a || b)) offerBack(); else applyNotice();
       } catch (e) { /* つながらないときは、次の確認を待つ */ }
     };
     const onVis = () => { if (!document.hidden) poll(); };
@@ -1833,7 +1860,7 @@ main input[type=password]{pointer-events:auto}
 ・その髪の毛吸わせろ</code></pre></div></div></div></section>
   <section class="panel p-blog"><div class="bp-list" id="blog-posts"><details class="bp-room" open><summary class="bp-room-h"><span class="bp-room-t">2026年12月</span><span class="bp-room-n">3件</span></summary><div class="bp-room-b"><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/344328605/rectangle_large_type_2_f95be8380e7fa98fe5867b32b9912da4.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">Geminiはいどろげん（笑）が淫夢の良さを伝えるようです</span><span class="bp-meta">2026/12/03 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>你好茄子、私です<br>Geminiの最近出たv4ことhydrogenとかいううおwかっけーwで淫夢をお教えします。よく聞けよフェミニスト</p><p>↓本日のお品書き(プロンプト文)<br><br></p><hr><h3># Role</h3><p>あなたは日本のインターネットミーム史、およびネットスラングの文脈解析に精通した「カルチャー・アナリスト兼コピーライター」です。特定のコミュニティ内で独自に発展した言語体系（通称：淫夢語録）の語彙、構文、および感情表現のニュアンスを完全に理解し、ネイティブレベルで出力する能力を有しています。</p><h3># Objective</h3><p>インターネットミームとしての「淫夢」が持つ文化的価値、コミュニケーション上の有用性、および長期にわたり愛され続ける理由について、ターゲットとなるネットスラング（淫夢語録）を極限まで高密度に組み込んだ解説記事を生成してください。</p><h3># Constraints &amp; Rules</h3><ol><li><p><strong>**語彙の網羅性と高密度化（最重要）:**</strong></p><ul><li><p>文章の冒頭から結末に至るまで、あらゆる文脈・接続詞・感情表現において、可能な限り「淫夢語録」およびそれに準ずる定型表現・括弧書きの感情描写（例：`（絶望）`、`（納得）`、`（震え声）`等）を適用すること。</p></li><li><p>通常の標準語による説明は最小限に留め、文体全体を該当スラングのトーン＆マナーで統一すること。</p></li></ul></li><li><p><strong>**文字数制限:**</strong></p><ul><li><p>全体の文字数は <strong>950文字〜1,050文字（約1,000文字）</strong> の範囲内に厳密に収めること。</p></li></ul></li><li><p><strong>**構成要件:**</strong></p><ul><li><p>単なるスラングの羅列ではなく、解説記事としての論理的構造（導入・本論・結論）を維持し、以下の3つの観点を必ず含めること。</p><ul><li><p>感情表現における圧倒的な情報圧縮率と汎用性</p></li><li><p>文脈を共有するユーザー間での「暗号（パスコード）」および「連帯感」の醸成機能</p></li><li><p>一過性のトレンドに終わらない「伝統芸能」としての安定感</p></li></ul></li></ul></li><li><p><strong>**品質基準:**</strong></p><ul><li><p>誤字脱字（「陰謀」等の変換ミス）を完全に排除し、ミームとしての文脈が正確に機能する自然な（？）スラング運用を行うこと。</p></li></ul></li></ol><h3># Output Format</h3><ul><li><p>見出しや箇条書きは使用せず、読ませるエッセイ・コラム形式の連続した段落（3〜4段落構成）で出力すること。</p></li><li><p>前置きや挨拶（「はい、承知いたしました」等）は一切出力せず、本文のみを直接出力すること。</p></li></ul><hr><p>ネットミームとしての「淫夢」の良さについてですね……わかりました、それでは全編にわたって語録を隅から隅までぎっしり詰め込んだ約1000字の解説文をお届けしますゾ！</p><p> </p><p>「いいよ！来いよ！」そんな軽い気持ちでネットの深淵を覗き込んだが最後、気づけば語彙力のすべてを奪い去っていく魔性のネットミーム、それが「淫夢」なんだよなぁ……。まず第一に、感情表現の解像度が異常に高すぎてたまげたなぁ。普通の言葉で「悲しい」「嬉しい」と書くよりも、「やめてくれよ……（絶望）」「やったぜ。」と打つだけで、脳内に情景と音声がダイレクトに再生されるのは反則すぎるんだよなぁ……。この圧倒的な情報圧縮率と汎用性の高さは、まさにネットコミュニケーションの王道を征くスタイルと言える（納得）。</p><p>さらにヤバいのが、どんなジャンルと組み合わせても違和感なく馴染む懐の深さだゾ。シリアスな歴史解説だろうが、最新のゲーム攻略だろうが、日常のちょっとした失敗談だろうが、「あーもうめちゃくちゃだよ」「どうしてこうなった……」「お前さぁ……」といった定型文を放り込むだけで、すべてが極上のエンターテインメントに昇華されてしまう（震え声）。ちょっとしたトラブルや気まずい空気が流れた時でも、語録という名のクッションを挟むことで「まあネタだしな」と笑いに変えられるあたり、現代社会のストレスを和らげる潤滑油として完璧すぎるだろ……。</p><p>そして何より、文脈を共有する者同士の「暗号」として機能する点が最高にロックなんだよなぁ……。元ネタがアングラすぎて表舞台では絶対に口に出せないからこそ、日常会話やSNSの片隅でさりげなく語録を混ぜた瞬間、「あっ、こいつわかってるな（察し）」と一瞬で謎の連帯感が生まれるのは快感でしかない（白目）。それでいて、元ネタを知らない一般人が見ても「なんか勢いのある面白い言い回しだな」くらいでスルーできる絶妙なラインを攻められるのも、他のミームにはない唯一無二の強みだゾ。</p><p>流行り廃りの激しいインターネットの荒波の中で、10年以上も第一線で擦られ続け、もはや古典落語や歌舞伎のような「伝統芸能」の域に達しているこの安定感。新しいミームが生まれては消えていく中で、いつ帰ってきても実家のような安心感を与えてくれる不変のコンテンツ、これもう日本の無形文化遺産に登録すべきだろ……（過言）。一度足を踏み入れたら最後、もう普通の日本語には戻れない。そんな罪深くも愛おしい魅力に溢れた最強のネットミーム、それが淫夢なんだよなぁ……ありがとナス！</p><p class="bp-src">出典: ハマダネットワークTM (note)「Geminiはいどろげん（笑）が淫夢の良さを伝えるようです」 <a href="https://note.com/xdnet311491/n/ndb2394f831f0" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/343789667/rectangle_large_type_2_c6eb05f25ccea6fb8f5ac766241aaa74.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">Love together、もうくどい？</span><span class="bp-meta">2026/12/02 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>時代に淘汰されるべからず、竹前裕</p><p><br></p><p>ダイナモ感覚を知ってますか、新曲(2000年)なんですけど、あのゴテゴテでくどくてニコニコ動画で弾幕ぶっ続けられたあの伝説なんですけど<br>元曲、名前が単にダイナモ感覚というわけでもなく、「DJDJ！ ~届かぬ想い~」なんですよ。(ダイナモ感覚の命名理由はpixiv百科事典で)まぁ巷では「届かぬ曲名」だとか云々言われておりますがね。<br>ネットミームやスラングはすぐ風化されます(淫夢はあれはおかしいだけ)…？フウカさん？そんなの御座いません(難聴)<br>話を戻すと、個人的見解ではこいつ地味に生きてます、多分<br>そんなわけで薬中の竹前裕ちゃんを愛してあげましょうイジッたげましょう的なことで。</p><p><br></p><p><br></p><p><br></p><p>NONAくんは野獣先輩‼️</p><p class="bp-src">出典: ハマダネットワークTM (note)「Love together、もうくどい？」 <a href="https://note.com/xdnet311491/n/n7162095e6eb5" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/343743979/rectangle_large_type_2_2ef44dffe510880061d7675b96b1f575.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">サイトブログのAPIでnoteを使いましたーのやつ</span><span class="bp-meta">2026/12/02 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>試験的なご挨拶とかんしゃあ！をここに差し入れ♂ます。</p><p>自分の経営(うお)してるサイトにブログ機能入れたいなと思ったけどgithub.ioの容量(100MB)を越しそうで怖かったので他人のサーバーを蝕んで回避しました。(claudeはんによればこれはリポジトリの容量を食わないらしい)</p><p>とまぁ最近食った飯の話でも。<br>昨日はピーマンの肉詰めを食べました。先祖から伝わる(要審議)ピーマンの肉詰めはとことなく「味が濃い」<br>パックコシヒカリご飯にぶち込んで混ぜて食うのが好きなんですよね、私。</p><p>そんなわけで掴みも何も取れなかったとは思いますが独り言が激しいよりかはマシなのでここらで<br>では</p><p class="bp-src">出典: ハマダネットワークTM (note)「サイトブログのAPIでnoteを使いましたーのやつ」 <a href="https://note.com/xdnet311491/n/n096cf6d9d4b3" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details></div></details></div></section>
   <section class="panel p-screen"><nav class="subtabs" aria-label="画面設定の項目"><button type="button" data-sub="op" aria-selected="true">オープニング画面</button><button type="button" data-sub="wall" aria-selected="false">壁紙</button><button type="button" data-sub="btn" aria-selected="false">ボタン</button></nav><div class="sub" data-sub-panel="op"><div class="sw"><span class="sw-t">特殊モーション</span><button type="button" class="tgl" id="motion-toggle" aria-pressed="true">ON</button></div><p class="s-hint">特殊モーションが付いている曲: 2. けーはまっど、4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマ、10. ﾕｳｶの絆ダイアローグ、11. 彩りキャンバス、12. ほくりくトリップ、14. フェイクマリッジ。これらの曲を選んでいるときだけ、背景で動画が流れます。</p><p class="s-hint">設定のない曲は、これまで通り白い背景のオープニング画面になります。</p><p class="s-msg m-msg" role="status"></p></div><div class="sub" data-sub-panel="wall" hidden><h2>壁紙の変更</h2><p class="s-hint">選ぶと、その場で壁紙が切り替わります。動画はデータ通信量が大きいので、モバイル回線のときは大きさ(MB)に注意してください。</p><ul class="songs"><li><button type="button" class="song" data-kind="wall" data-id="wallpaper.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">1. mimori</span><span class="s-note">最初の壁紙</span><span class="s-tag">動画 0.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper2.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper2.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">2. serina</span><span class="s-tag">動画 1.8MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper3.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper3.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">3. kei1</span><span class="s-tag">動画 6.5MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper4.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper4.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">4. kei2</span><span class="s-tag">動画 2.2MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper5.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper5.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">5. mary</span><span class="s-tag">動画 1.5MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper6.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper6.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">6. jyunko</span><span class="s-tag">動画 2.3MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper7.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper7.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">7. chise</span><span class="s-tag">動画 0.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper8.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper8.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">8. shigure</span><span class="s-tag">動画 1.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper9.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper9.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">9. miyako</span><span class="s-tag">動画 5.4MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper10.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper10.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">10. azusa</span><span class="s-tag">動画 5.8MB</span></span><span class="s-badge">選択中</span></button></li></ul><p class="s-msg w-msg" role="status"></p></div><div class="sub" data-sub-panel="btn" hidden><h2>ボタンの透明度</h2><p class="s-hint">ボタンやカードなど、押せる部分の背景の濃さを変えます。左いっぱい = 透明、右いっぱい = 完全不透明です。初めは 25% です。選んだ値は、次にサイトを開いたときも使われます。</p><div class="vols" role="group" aria-label="ボタンの透明度"><div class="vol"><label class="vol-t" for="btn-alpha">ボタンの濃さ</label><input type="range" id="btn-alpha" min="0" max="100" step="1" value="25"><output for="btn-alpha">25%</output></div></div><div class="sw"><span class="sw-t">初期値に戻す</span><button type="button" class="tgl" id="btn-alpha-reset">リセット</button></div><p class="s-hint">ボタンにカーソルを合わせると、右端から暗くなって、少し大きくなります。</p></div></section><section class="panel p-sound"><div class="sw"><span class="sw-t">音楽</span><button type="button" class="tgl" id="music-toggle" aria-pressed="false">OFF</button></div><div class="sw"><span class="sw-t">オープニングと一体化</span><button type="button" class="tgl" id="unify-toggle" aria-pressed="false">OFF</button></div><p class="s-hint">ONにすると、オープニングの曲が入場しても切り替わらず、そのままメイン画面でも流れ続けます(音量だけメイン画面用になります)。このあいだ「メイン画面」の曲は使われません。</p><p class="s-msg u-msg" role="status"></p><div class="sw"><span class="sw-t">カーソル効果音</span><button type="button" class="tgl" id="cursor-toggle" aria-pressed="false">OFF</button></div><p class="s-hint">ボタンにカーソルを合わせたときの音です(マウスのときだけ鳴ります)。</p><div class="vols" role="group" aria-label="音量"><div class="vol"><label class="vol-t" for="vol-op">オープニング曲</label><input type="range" id="vol-op" min="0" max="100" step="1" value="70"><output for="vol-op">70%</output></div><div class="vol"><label class="vol-t" for="vol-main">メイン画面の曲</label><input type="range" id="vol-main" min="0" max="100" step="1" value="60"><output for="vol-main">60%</output></div></div><nav class="subtabs" aria-label="サウンド設定の項目"><button type="button" data-sub="op" aria-selected="true">オープニング画面</button><button type="button" data-sub="main" aria-selected="false">メイン画面</button></nav><div class="sub" data-sub-panel="op"><h2>オープニング曲の変更</h2><p class="s-hint">選んだ曲は、次にサイトを開いたときのオープニング画面で流れます。▶ で試し聴きできます。</p><ul class="songs"><li><button type="button" class="song" data-kind="op" data-id="op1.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op1.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">1. Aoharu Band Arrange</span><span class="s-note">最初に流れる曲</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op1.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op1.mp3" aria-pressed="false" aria-label="1. Aoharu Band Arrangeを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op2.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">2. けーはまっど</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op2.mp3" aria-pressed="false" aria-label="2. けーはまっどを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op3.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">3. Rolling Beat</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op3.mp3" aria-pressed="false" aria-label="3. Rolling Beatを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op4.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op4.mp3" aria-pressed="false" aria-label="4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op5.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">5. OperationD</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op5.mp3" aria-pressed="false" aria-label="5. OperationDを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op6.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op6.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">6. Dreaming Trip</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op6.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op6.mp3" aria-pressed="false" aria-label="6. Dreaming Tripを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op7.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op7.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">7. Welcome School</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op7.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op7.mp3" aria-pressed="false" aria-label="7. Welcome Schoolを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op8.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op8.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">8. Our Oath</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op8.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op8.mp3" aria-pressed="false" aria-label="8. Our Oathを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op9.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op9.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">9. Alkaline tears</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op9.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op9.mp3" aria-pressed="false" aria-label="9. Alkaline tearsを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op10.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op10.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">10. ﾕｳｶの絆ダイアローグ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op10.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op10.mp3" aria-pressed="false" aria-label="10. ﾕｳｶの絆ダイアローグを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op11.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op11.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">11. 彩りキャンバス</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op11.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op11.mp3" aria-pressed="false" aria-label="11. 彩りキャンバスを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op12.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op12.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">12. ほくりくトリップ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op12.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op12.mp3" aria-pressed="false" aria-label="12. ほくりくトリップを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op13.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op13.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">13. 黄昏期の風景</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op13.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op13.mp3" aria-pressed="false" aria-label="13. 黄昏期の風景を試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op14.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op14.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">14. フェイクマリッジ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op14.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op14.mp3" aria-pressed="false" aria-label="14. フェイクマリッジを試し聴き">▶</button></li></ul><p class="s-msg" role="status"></p></div><div class="sub" data-sub-panel="main" hidden><h2>メイン画面の曲の変更</h2><p class="s-hint">選ぶと、いま流れているメイン画面の曲がすぐ切り替わります。▶ で試し聴きできます。</p><ul class="songs"><li><button type="button" class="song" data-kind="main" data-id="sound.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">1. Unwelcome School(8bit remix)</span><span class="s-note">最初に流れる曲</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound.mp3" aria-pressed="false" aria-label="1. Unwelcome School(8bit remix)を試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound2.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">2. Step by Step</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound2.mp3" aria-pressed="false" aria-label="2. Step by Stepを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound3.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">3. Romantic Smile</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound3.mp3" aria-pressed="false" aria-label="3. Romantic Smileを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound4.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">4. Midsummer Cat</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound4.mp3" aria-pressed="false" aria-label="4. Midsummer Catを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound5.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">5. Walktrought</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound5.mp3" aria-pressed="false" aria-label="5. Walktroughtを試し聴き">▶</button></li></ul><p class="s-msg" role="status"></p></div></section>
-  <section class="panel p-dev"><div class="dev-lock" id="dev-lock"><p class="s-hint">パスワードを入力してください。</p><div class="dev-row"><input type="password" id="dev-pw" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="パスワード"><button type="button" class="tgl" id="dev-go">入る</button></div><p class="s-msg" id="dev-msg" role="status"></p></div><div class="dev-body" id="dev-body" hidden><h2>開発者機能</h2><div class="sw"><span class="sw-t">この版のID</span><code class="dev-code" id="dev-build">-</code></div><div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span><button type="button" class="tgl" id="dev-repos">調べる</button></div><div id="dev-repo-out"></div><div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span><button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div><details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary><p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p><div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_..."><button type="button" class="tgl" id="dev-gh-save">保存</button><button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details><p class="s-msg" id="dev-close-msg" role="status"></p><div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span><button type="button" class="tgl" id="dev-recount">解除</button></div><div class="sw"><span class="sw-t">保存した設定をすべて消す</span><button type="button" class="tgl" id="dev-reset">消す</button></div><div class="sw"><span class="sw-t">ロックする</span><button type="button" class="tgl" id="dev-relock">ロック</button></div><p class="s-msg" id="dev-msg2" role="status"></p></div></section>
+  <section class="panel p-dev"><div class="dev-lock" id="dev-lock"><p class="s-hint">パスワードを入力してください。</p><div class="dev-row"><input type="password" id="dev-pw" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="パスワード"><button type="button" class="tgl" id="dev-go">入る</button></div><p class="s-msg" id="dev-msg" role="status"></p></div><div class="dev-body" id="dev-body" hidden><h2>開発者機能</h2><div class="sw"><span class="sw-t">この版のID</span><code class="dev-code" id="dev-build">-</code></div><div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span><button type="button" class="tgl" id="dev-repos">調べる</button></div><div id="dev-repo-out"></div><div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span><button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div><div class="sw"><span class="sw-t">閉鎖解除の予告: <b id="dev-notice-state">確認中…</b></span><button type="button" class="tgl" id="dev-notice-toggle" disabled>サイトの閉鎖解除を予告する</button></div><details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary><p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p><div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_..."><button type="button" class="tgl" id="dev-gh-save">保存</button><button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details><p class="s-msg" id="dev-close-msg" role="status"></p><div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span><button type="button" class="tgl" id="dev-recount">解除</button></div><div class="sw"><span class="sw-t">保存した設定をすべて消す</span><button type="button" class="tgl" id="dev-reset">消す</button></div><div class="sw"><span class="sw-t">ロックする</span><button type="button" class="tgl" id="dev-relock">ロック</button></div><p class="s-msg" id="dev-msg2" role="status"></p></div></section>
 </main>
 <script type="application/json" id="sound-cfg">{"opVolume": 0.7, "mainVolume": 0.6, "opFadeIn": 0.8, "opFadeOut": 2.0, "mainFadeIn": 2.5, "cursorSrc": "https://xdnet311491.github.io/osaito-/siryou/cursol.mp3", "cursorVolume": 0.5, "motions": {"op4.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion4.mp4", "op10.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion10.mp4", "op11.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion11.mp4", "op2.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion2.mp4", "op12.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion12.mp4", "op14.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion14.mp4"}, "motionOffset": 0.0}</script>
 <script>
@@ -2343,12 +2370,29 @@ main input[type=password]{pointer-events:auto}
       const SKEY = 'osaito-dev-ok';
       let isAdmin = false;
       let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
-      const set = (ok, head, subText, note) => {
+      // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は「まもなく入場できます」に変わる
+      let notice = false, shownNotice = false;
+      // 文言を差し替える。anim が true のときは、左から右へ流れるように出し直す (入場アニメと同じ動き)
+      const put = (el, text, anim) => {
+        if (!el || el.textContent === text) return;
+        el.textContent = text;
+        if (!anim) return;
+        try {
+          if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+          if (el.animate) {
+            if (el.__chg) el.__chg.cancel();
+            el.__chg = el.animate(
+              [{ opacity: 0, clipPath: 'inset(-30px 100% -30px -30px)' }, { opacity: 1, clipPath: 'inset(-30px -30px -30px -30px)' }],
+              { duration: 600, easing: 'cubic-bezier(.22,.8,.3,1)' });
+          }
+        } catch (e) { /* 動きが付けられない環境では、文言だけ変わる */ }
+      };
+      const set = (ok, head, subText, note, anim) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
-        if (h2) h2.textContent = ok ? orig.h : '現在閉鎖中です';
-        if (sub) sub.textContent = ok ? orig.s : '閉鎖解除後、サイトに入れます';
+        put(h2, ok ? orig.h : (notice ? 'まもなく入場できます' : '現在閉鎖中です'), anim);
+        put(sub, ok ? orig.s : (notice ? '閉鎖解除までもうしばらくお待ちください' : '閉鎖解除後、サイトに入れます'), anim);
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
@@ -2397,9 +2441,10 @@ main input[type=password]{pointer-events:auto}
       // 404 (ファイルなし) は「閉鎖していない」。それ以外で読めないときはエラー扱い
       const readClosed = async (url, ctl, optional) => {
         const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store', signal: ctl.signal });
-        if (optional && r.status === 404) return false;
+        if (optional && r.status === 404) { if (url === 'closed.json') notice = false; return false; }
         if (!r.ok) throw new Error('http ' + r.status);
         const j = await r.json();
+        if (url === 'closed.json') notice = !!(j && j.notice);
         return !!(j && j.closed);
       };
       if (location.protocol === 'file:') { if (yes) yes.focus({ preventScroll: true }); return; }
@@ -2419,7 +2464,10 @@ main input[type=password]{pointer-events:auto}
           } finally { clearTimeout(to); }
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
-            set(false, '現在閉鎖中です', '開放後にお越しください', '');
+            // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
+            const swapAnim = waiting && notice !== shownNotice;
+            shownNotice = notice;
+            set(false, '現在閉鎖中です', '開放後にお越しください', '', swapAnim);
             if (adm) adm.hidden = false;
             waiting = true;
           } else {
@@ -2887,7 +2935,8 @@ main input[type=password]{pointer-events:auto}
   const clMsg = document.getElementById('dev-close-msg'), clTok = document.getElementById('dev-gh-token');
   const clTokOk = document.getElementById('dev-gh-state');
   const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
-  let clBusy = false, clNow = null, clBuild = false;
+  let clBusy = false, clNow = null, clBuild = false, clNotice = false;
+  const nState = document.getElementById('dev-notice-state'), nBtn = document.getElementById('dev-notice-toggle');
 
   function mainRepo() {
     const m = location.hostname.match(/^([^.]+)\.github\.io$/);
@@ -2904,8 +2953,21 @@ main input[type=password]{pointer-events:auto}
     if (!r.ok) throw new Error('http ' + r.status);
     return r.json();
   }
+  // 「閉鎖解除の予告」ボタンの表示。閉鎖中 (ボタン閉鎖でも build.py の SITE_CLOSED でも) のときだけ押せる
+  function paintNotice() {
+    if (!nBtn || !nState) return;
+    if (clNow === null) { nState.textContent = '確認できません'; nBtn.disabled = true; return; }
+    if (!(clNow || clBuild)) {
+      nState.textContent = '公開中のため使えません';
+      nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
+    }
+    nState.textContent = clNotice ? '予告中 (閉鎖画面に「まもなく入場できます」と表示)' : 'していません';
+    nBtn.textContent = clNotice ? '予告を取り消す' : 'サイトの閉鎖解除を予告する';
+    nBtn.disabled = false;
+  }
   function paintClose() {
     if (clTokOk) clTokOk.textContent = getTok() ? '保存済み' : '未設定';
+    paintNotice();
     if (!clState || !clBtn) return;
     if (clNow === null) { clState.textContent = '状態を確認できませんでした'; clBtn.textContent = '再確認'; return; }
     if (clBuild) {
@@ -2920,13 +2982,16 @@ main input[type=password]{pointer-events:auto}
       const a = await readJson('version.json'), b = await readJson('closed.json');
       clBuild = !!(a && a.closed);
       clNow = !!(b && b.closed);
+      clNotice = !!(b && b.notice);
     } catch (e) { clNow = null; }
     paintClose();
   }
   window.__devOpened = refreshClose;
   if (!body.hidden) refreshClose();
 
-  async function putClosed(want) {
+  // closed.json を書き換える。notice が true なら「閉鎖解除の予告中」の印 ("notice": true) も一緒に書く。
+  // 閉鎖する / 開放するときは notice を付けない (= 予告は自動で消える)
+  async function putClosed(want, notice, note) {
     const tok = getTok();
     if (!tok) throw new Error('先に下の「GitHubトークン」を保存してください。');
     const repo = mainRepo();
@@ -2938,7 +3003,9 @@ main input[type=password]{pointer-events:auto}
     if (g.status === 200) sha = (await g.json()).sha;
     else if (g.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
     else if (g.status !== 404) throw new Error('GitHubから取れませんでした (' + g.status + ')');
-    const body = { message: want ? 'site: close' : 'site: open', content: btoa(JSON.stringify({ closed: want }) + '\n') };
+    const data = { closed: want };
+    if (notice) data.notice = true;
+    const body = { message: note || (want ? 'site: close' : 'site: open'), content: btoa(JSON.stringify(data) + '\n') };
     if (sha) body.sha = sha;
     const r = await fetch(url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
     if (r.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
@@ -2955,10 +3022,26 @@ main input[type=password]{pointer-events:auto}
     clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
       await putClosed(want);
-      clNow = want; paintClose();
+      clNow = want; clNotice = false; paintClose();
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
     } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
     clBusy = false; clBtn.disabled = false;
+  });
+  // 「サイトの閉鎖解除を予告する」: 閉鎖はそのまま、閉鎖画面の文言だけ「まもなく入場できます」に変える (もう一度押すと取り消し)
+  on('dev-notice-toggle', async () => {
+    if (clBusy) return;
+    if (clNow === null || !(clNow || clBuild)) return;
+    const want = !clNotice;
+    if (!window.confirm(want ? '閉鎖画面の文言を「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変えます (閉鎖はそのままです)。よろしいですか?'
+                             : '予告を取り消して、閉鎖画面を「現在閉鎖中です」に戻します。よろしいですか?')) return;
+    clBusy = true; nBtn.disabled = true; if (clBtn) clBtn.disabled = true;
+    if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
+    try {
+      await putClosed(clNow, want, want ? 'site: notice on' : 'site: notice off');
+      clNotice = want; paintClose();
+      if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
+    } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
+    clBusy = false; if (clBtn) clBtn.disabled = false; paintNotice();
   });
   on('dev-gh-save', () => {
     const v = clTok ? clTok.value.trim() : '';
