@@ -12,7 +12,8 @@
   make_op.py      ... siryou/logo.png から siryou/op.mp4 (入場アニメ) を作る。必要なときだけ実行
   index.html      ← build.py が自動で作る(手で編集しない)
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
-  closed.json     ← 以前のボタンが作ったもの。リポジトリに残っていて中が {"closed": true} だと閉鎖扱いになるので、不要なら消す
+  closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンが GitHub 上に作る。中が {"closed": true} だと閉鎖扱い ({"closed": false} か無いと公開)
+                    ※ ボタンはGitHubに直接書き込むので、次に push する前に git pull しておく (watch.py 任せなら、エラーが出たときだけ git pull)
 
 使い方:
   python build.py
@@ -659,6 +660,71 @@ UPDATE_JS = r"""
 })();
 """
 
+# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出して、音声選択の画面 (「現在閉鎖中です」) に戻す
+# ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る
+# ・管理者 (開発者機能のパスワードを入れた人) は追い出さない。入場前の画面 (perm-on) のあいだは何もしない
+CLOSE_CSS = """
+.cls{position:fixed;inset:0;z-index:300;display:grid;place-content:center;justify-items:center;gap:.8rem;text-align:center;
+  background:rgba(5,8,28,.88);color:var(--ink);padding:1.5rem;animation:cls-in .4s ease both}
+@keyframes cls-in{from{opacity:0}}
+.cls b{font-size:clamp(1.3rem,5vw,2rem);letter-spacing:.12em}
+.cls span{font-size:clamp(1rem,3.6vw,1.4rem);color:var(--glow);font-variant-numeric:tabular-nums}
+.cls small{color:var(--dim)}
+"""
+
+CLOSE_JS = r"""
+(() => {
+  if (location.protocol === 'file:') return;
+  const root = document.documentElement;
+  let timer = null, shown = false;
+  const isAdmin = () => {
+    try {
+      const c = JSON.parse(document.getElementById('dev-cfg').textContent);
+      return !!c && sessionStorage.getItem('osaito-dev-ok') === c.hash;
+    } catch (e) { return false; }
+  };
+  async function closedNow(url, optional) {
+    const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+    if (optional && r.status === 404) return false;
+    if (!r.ok) throw new Error('http ' + r.status);
+    const j = await r.json();
+    return !!(j && j.closed);
+  }
+  async function check() {
+    if (shown || root.classList.contains('perm-on') || isAdmin()) return;
+    try {
+      const a = await closedNow('version.json', false);
+      const b = await closedNow('closed.json', true);
+      if ((a || b) && !isAdmin()) show();
+    } catch (e) { /* つながらないときは何もしない (入場前の画面とは違い、入っている人は追い出さない) */ }
+  }
+  function show() {
+    shown = true;
+    clearInterval(timer);
+    const box = document.createElement('div');
+    box.className = 'cls';
+    box.setAttribute('role', 'alert');
+    const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
+    const n = document.createElement('span');
+    const sm = document.createElement('small'); sm.textContent = '音声選択の画面に戻ります';
+    box.append(t, n, sm);
+    document.body.append(box);
+    let left = 3;
+    const paint = () => { n.textContent = 'あと ' + left + ' 秒'; };
+    paint();
+    const iv = setInterval(() => {
+      left--;
+      if (left > 0) { paint(); return; }
+      clearInterval(iv);
+      n.textContent = 'あと 0 秒';
+      location.replace(location.pathname + '?c=' + Date.now());   // 読み込み直し = 音声選択の画面 (閉鎖中の表示) に戻る
+    }, 1000);
+  }
+  timer = setInterval(check, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+})();
+"""
+
 OP_CSS = """
 .gate.has-op{background:#fff;gap:1.6rem}
 .op{display:block;width:min(92vw,1100px)}
@@ -819,7 +885,7 @@ html.perm-on .perm{display:flex}
 .perm.go .perm-bg{animation:perm-paint .5s ease-out forwards}
 @keyframes perm-paint{from{-webkit-mask-position:100% 100%;mask-position:100% 100%}to{-webkit-mask-position:0 0;mask-position:0 0}}
 /* 立ち絵: 倒れた状態で画面の外から、回転しながら起き上がって、バウンドして定位置へ。背景のペイント(0.5秒)が終わってから始まる */
-.perm-chara{position:absolute;right:0;bottom:0;height:min(82vh,900px);width:auto;max-width:54vw;
+.perm-chara{position:absolute;right:0;bottom:0;height:min(88vh,960px);width:auto;max-width:58vw;
   object-fit:contain;object-position:bottom right;pointer-events:none;z-index:1;
   transform-origin:50% 100%;opacity:0;transform:translate(115%,18%) rotate(88deg)}
 .perm.go .perm-chara{animation:perm-stand 1s cubic-bezier(.3,.7,.4,1) .5s both}
@@ -838,6 +904,18 @@ html.perm-on .perm{display:flex}
 .perm.go .perm-in > :nth-child(3){animation-delay:.65s}
 .perm.go .perm-in > :nth-child(4){animation-delay:.9s}
 @keyframes perm-wipe{0%{opacity:0;clip-path:inset(-30px 100% -30px -30px)}12%{opacity:1}100%{opacity:1;clip-path:inset(-30px -30px -30px -30px)}}
+/* 閉鎖が解除されたとき: 「現在閉鎖中です」の文言もボタンも、上から順にそそくさと右へ逃げていく。逃げ終わったら通常の文言が、いつもの入場アニメで出てくる */
+.perm.go.leaving .perm-in > :nth-child(n){animation:perm-flee .42s cubic-bezier(.55,0,.95,.45) both}
+.perm.go.leaving .perm-in > :nth-child(1){animation-delay:0s}
+.perm.go.leaving .perm-in > :nth-child(2){animation-delay:.05s}
+.perm.go.leaving .perm-in > :nth-child(3){animation-delay:.1s}
+.perm.go.leaving .perm-in > :nth-child(4){animation-delay:.15s}
+.perm.go.leaving .perm-adm{animation:perm-flee-adm .42s cubic-bezier(.55,0,.95,.45) .2s both}
+@keyframes perm-flee{
+  0%{opacity:1;clip-path:inset(-30px -30px -30px -30px);transform:none}
+  15%{opacity:1;clip-path:inset(-30px -30px -30px -30px);transform:translateX(-1.2rem)}
+  100%{opacity:1;clip-path:inset(-30px -30px -30px -30px);transform:translateX(125vw)}}
+@keyframes perm-flee-adm{from{transform:none}to{transform:translateX(125vw)}}
 .perm-k{margin:0 0 .8rem;color:var(--glow);font-size:1.15rem;font-weight:700;letter-spacing:.5em}
 .perm-t{margin:0;font-size:clamp(1.6rem,4.8vw,3.3rem);font-weight:900;letter-spacing:.04em;line-height:1.4;text-wrap:balance;
   text-shadow:0 0 22px rgba(125,243,255,.4),0 2px 10px rgba(0,0,0,.7)}
@@ -879,14 +957,15 @@ html.perm-on .perm{display:flex}
 /* 縦長の画面 (スマホ): 文字を上に、立ち絵を右下に小さめに */
 @media (max-width:700px){
   .perm-in{width:auto;margin:7vh 1.4rem 0}
-  .perm-chara{height:46vh;max-width:70vw;right:-4vw}
+  .perm-chara{height:50vh;max-width:74vw;right:-4vw}
   .perm-bg::after{background:linear-gradient(180deg,rgba(3,5,14,.8) 0%,rgba(3,5,14,.5) 45%,rgba(3,5,14,0) 80%)}
 }
 @media (prefers-reduced-motion:reduce){
   .perm-bg{-webkit-mask-image:none;mask-image:none}
   .perm.go .perm-bg,.perm.go .perm-chara{animation:none}
   .perm-chara{opacity:1;transform:none}
-  .perm-in > *,.perm.go .perm-in > *{animation:none;opacity:1;clip-path:none}
+  .perm-in > *,.perm.go .perm-in > *,.perm.go.leaving .perm-in > :nth-child(n){animation:none;opacity:1;clip-path:none}
+  .perm.go.leaving .perm-adm{animation:none}
   .perm{transition:none}
 }
 
@@ -1645,17 +1724,31 @@ SOUND_JS = r"""
       const orig = { h: h2 ? h2.textContent : '', s: sub ? sub.textContent : '' };
       const SKEY = 'osaito-dev-ok';
       let isAdmin = false;
+      let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
       const set = (ok, head, subText, note) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
         if (h2) h2.textContent = ok ? orig.h : '現在閉鎖中です';
-        if (sub) sub.textContent = ok ? orig.s : 'つながり次第、選べるようになります';
+        if (sub) sub.textContent = ok ? orig.s : '閉鎖解除後、サイトに入れます';
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
       const devCfg = () => { try { return JSON.parse(document.getElementById('dev-cfg').textContent); } catch (e) { return null; } };
       const sessionAdmin = () => { const c = devCfg(); try { return !!c && sessionStorage.getItem(SKEY) === c.hash; } catch (e) { return false; } };
+      // 閉鎖が解除されたとき: 表示ぜんぶを右へ逃がしてから、通常の文言に戻す
+      const reopen = () => {
+        const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const finish = () => {
+          permEl.classList.remove('leaving');
+          if (adm) adm.hidden = true;
+          set(true, orig.h, orig.s, '');   // このあと通常の入場アニメが、文言を左から出し直す
+          if (yes) yes.focus({ preventScroll: true });
+        };
+        if (calm || !permEl.classList.contains('go')) { finish(); return; }
+        permEl.classList.add('leaving');
+        setTimeout(finish, 700);
+      };
       const admitted = () => {
         isAdmin = true;
         clearTimeout(timer);
@@ -1690,13 +1783,16 @@ SOUND_JS = r"""
             if (sessionAdmin()) { admitted(); return; }
             set(false, '現在閉鎖中です', '開放後にお越しください', '');
             if (adm) adm.hidden = false;
+            waiting = true;
           } else {
+            if (waiting) { waiting = false; reopen(); return; }   // 閉鎖解除を待っていた人: 文言が右へ逃げていく
             if (adm) adm.hidden = true;
             set(true, orig.h, orig.s, '');
             if (yes) yes.focus({ preventScroll: true });
             return;  // 入れるとわかったら、見直しは終わり
           }
         } catch (e) {
+          waiting = true;
           set(false, orig.h, orig.s, '⛔ サーバーに接続できないため、いまは選べません。つながり次第、自動で選べるようになります。');
         }
         timer = setTimeout(check, 5000);
@@ -3146,7 +3242,7 @@ DEV_JS = r"""
   const msg = document.getElementById('dev-msg'), msg2 = document.getElementById('dev-msg2');
   if (!cfg || !pw || !go) return;   // 未設定のときは、ずっとロックのまま
   const SKEY = 'osaito-dev-ok';
-  const open = (on) => { lock.hidden = on; body.hidden = !on; };
+  const open = (on) => { lock.hidden = on; body.hidden = !on; if (on && window.__devOpened) window.__devOpened(); };
 
   // このタブを開いている間だけ、開いたままにする (パスワードを変えたら、またロックされる)
   try { if (sessionStorage.getItem(SKEY) === cfg.hash) open(true); } catch (e) { /* 保存できない環境 */ }
@@ -3444,6 +3540,98 @@ DEV_JS = r"""
   }
   on('dev-repos', runRepos);
 
+  // ---------- サイトの閉鎖 / 開放 (GitHub上の closed.json を書き換える) ----------
+  // GitHub の「個人用アクセストークン」(このリポジトリだけ・Contents の書き込みだけ) をこの端末に保存して使う。
+  // 書き込み先は closed.json だけ。入場画面は、この closed.json か version.json の closed を見て「現在閉鎖中です」を出す。
+  const GHK = 'osaito-dev-ghtoken';
+  const clState = document.getElementById('dev-close-state'), clBtn = document.getElementById('dev-close-toggle');
+  const clMsg = document.getElementById('dev-close-msg'), clTok = document.getElementById('dev-gh-token');
+  const clTokOk = document.getElementById('dev-gh-state');
+  const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
+  let clBusy = false, clNow = null, clBuild = false;
+
+  function mainRepo() {
+    const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+    if (m) {
+      const seg = location.pathname.split('/').filter(Boolean)[0];
+      return seg && seg.indexOf('.') === -1 ? m[1] + '/' + seg : m[1] + '/' + m[1] + '.github.io';
+    }
+    const r = ((info && info.repos) || []).find((x) => x.role === 'main');
+    return r ? r.full : '';
+  }
+  async function readJson(url) {
+    const r = await fetch(url + '?t=' + Date.now(), { cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('http ' + r.status);
+    return r.json();
+  }
+  function paintClose() {
+    if (clTokOk) clTokOk.textContent = getTok() ? '保存済み' : '未設定';
+    if (!clState || !clBtn) return;
+    if (clNow === null) { clState.textContent = '状態を確認できませんでした'; clBtn.textContent = '再確認'; return; }
+    if (clBuild) {
+      clState.textContent = '閉鎖中 (build.py の SITE_CLOSED が True です。ボタンでは開放できません)';
+      clBtn.textContent = '再確認'; return;
+    }
+    clState.textContent = clNow ? '閉鎖中' : '公開中';
+    clBtn.textContent = clNow ? 'サイトを開放する' : 'サイトを閉鎖する';
+  }
+  async function refreshClose() {
+    try {
+      const a = await readJson('version.json'), b = await readJson('closed.json');
+      clBuild = !!(a && a.closed);
+      clNow = !!(b && b.closed);
+    } catch (e) { clNow = null; }
+    paintClose();
+  }
+  window.__devOpened = refreshClose;
+  if (!body.hidden) refreshClose();
+
+  async function putClosed(want) {
+    const tok = getTok();
+    if (!tok) throw new Error('先に下の「GitHubトークン」を保存してください。');
+    const repo = mainRepo();
+    if (!repo) throw new Error('書き込み先のリポジトリがわかりません (build.py の DEV_REPO_MAIN に \"ユーザー名/リポジトリ名\" を書いてください)。');
+    const url = 'https://api.github.com/repos/' + repo + '/contents/closed.json';
+    const hd = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok, 'X-GitHub-Api-Version': '2022-11-28' };
+    let sha;
+    const g = await fetch(url, { headers: hd, cache: 'no-store' });
+    if (g.status === 200) sha = (await g.json()).sha;
+    else if (g.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
+    else if (g.status !== 404) throw new Error('GitHubから取れませんでした (' + g.status + ')');
+    const body = { message: want ? 'site: close' : 'site: open', content: btoa(JSON.stringify({ closed: want }) + '\n') };
+    if (sha) body.sha = sha;
+    const r = await fetch(url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
+    if (r.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
+    if (r.status === 403 || r.status === 404) throw new Error('書き込めませんでした。トークンが ' + repo + ' の「Contents: Read and write」になっているか確認してください。');
+    if (r.status === 409 || r.status === 422) throw new Error('ほかの更新とぶつかりました。もう一度押してください。');
+    if (!r.ok) throw new Error('書き込めませんでした (' + r.status + ')');
+  }
+  on('dev-close-toggle', async () => {
+    if (clBusy) return;
+    if (clNow === null || clBuild) { if (clMsg) clMsg.textContent = ''; await refreshClose(); return; }
+    const want = !clNow;
+    if (!window.confirm(want ? 'サイトを閉鎖します。入場画面に「現在閉鎖中です」と出て、一般の方は入れなくなります。よろしいですか?'
+                             : 'サイトを開放します。一般の方が入れるようになります。よろしいですか?')) return;
+    clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
+    try {
+      await putClosed(want);
+      clNow = want; paintClose();
+      if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
+    } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
+    clBusy = false; clBtn.disabled = false;
+  });
+  on('dev-gh-save', () => {
+    const v = clTok ? clTok.value.trim() : '';
+    if (!v) { if (clMsg) clMsg.textContent = 'トークンを貼り付けてください。'; return; }
+    try { localStorage.setItem(GHK, v); } catch (e) { if (clMsg) clMsg.textContent = 'この環境では保存できません。'; return; }
+    clTok.value = ''; if (clMsg) clMsg.textContent = 'トークンを保存しました。'; paintClose();
+  });
+  on('dev-gh-clear', () => {
+    try { localStorage.removeItem(GHK); } catch (e) { /* ok */ }
+    if (clMsg) clMsg.textContent = 'トークンを消しました。'; paintClose();
+  });
+
   on('dev-reset', () => {
     if (!window.confirm('この端末に保存した設定 (曲・壁紙・透明度・音量など) をすべて消します。よろしいですか?')) return;
     try {
@@ -3474,6 +3662,17 @@ def dev_panel_html() -> str:
         '<div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span>'
         '<button type="button" class="tgl" id="dev-repos">調べる</button></div>'
         '<div id="dev-repo-out"></div>'
+        '<div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span>'
+        '<button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div>'
+        '<details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary>'
+        '<p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。'
+        'Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。'
+        '貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p>'
+        '<div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" '
+        'autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_...">'
+        '<button type="button" class="tgl" id="dev-gh-save">保存</button>'
+        '<button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details>'
+        '<p class="s-msg" id="dev-close-msg" role="status"></p>'
         '<div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span>'
         '<button type="button" class="tgl" id="dev-recount">解除</button></div>'
         '<div class="sw"><span class="sw-t">保存した設定をすべて消す</span>'
@@ -4080,6 +4279,9 @@ def build_page() -> str:
     if ENABLE_UPDATE_NOTICE:
         extra_css += UPDATE_CSS
         fx_html += f"\n<script>{UPDATE_JS}</script>"
+    if ENABLE_JS_EFFECT:
+        extra_css += CLOSE_CSS
+        fx_html += f"\n<script>{CLOSE_JS}</script>"
     if op:
         extra_css += OP_CSS
         gate = f'<label class="gate has-op" for="enter">\n  {motion_html()}\n  {op}\n  {HINT_HTML}\n</label>'
