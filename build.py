@@ -395,7 +395,8 @@ h1{margin:0 0 .8rem;font-size:1.7rem;font-weight:900;letter-spacing:.03em}
 # ---------- JSモード用: CSSの追加分 ----------
 JS_CSS = """
 html,body{height:100%;overflow:hidden;touch-action:none}
-#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:100}
+/* なぞり・タップのエフェクトは、閉鎖画面 (.cls 300 / .perm.relock 310) よりも上に出す */
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:400}
 main{height:100vh;height:100dvh;display:flex;flex-direction:column;
   padding-bottom:max(1.2rem,env(safe-area-inset-bottom))}
 .panel{flex:1;min-height:0;overflow-y:auto;touch-action:pan-y;pointer-events:auto}
