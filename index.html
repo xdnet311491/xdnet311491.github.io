@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="1b08421a0123">
+<meta name="build-id" content="cc5ee767feef">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -312,17 +312,21 @@ html.perm-on .perm{display:flex}
 .cls button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 /* 右下に出る「お知らせ」(まもなく閉鎖されます + カウントダウン) */
 .cls-toast{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:max(1rem,env(safe-area-inset-bottom));z-index:320;
-  width:min(21rem,calc(100vw - 2rem));padding:.9rem 1.1rem 1.1rem;overflow:hidden;color:var(--ink);
-  border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:12px;background:rgba(10,14,42,.94);
-  box-shadow:0 8px 30px rgba(0,0,0,.55);animation:cls-toast-in .5s cubic-bezier(.22,.8,.3,1) both}
+  display:flex;align-items:center;justify-content:space-between;gap:1.4rem;
+  width:min(31rem,calc(100vw - 2rem));padding:.95rem 1.3rem 1.05rem;overflow:hidden;color:#eef3fa;
+  border:1px solid rgba(255,255,255,.1);border-radius:10px;background:linear-gradient(100deg,rgba(6,7,11,.97),rgba(14,17,26,.95));
+  box-shadow:0 10px 34px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.05);
+  animation:cls-toast-in .5s cubic-bezier(.22,.8,.3,1) both}
 .cls-toast.out{animation:cls-toast-out .4s cubic-bezier(.55,0,.95,.45) both}
 @keyframes cls-toast-in{from{opacity:0;transform:translate(1.5rem,1.5rem)}to{opacity:1;transform:none}}
 @keyframes cls-toast-out{from{opacity:1;transform:none}to{opacity:0;transform:translateX(120%)}}
-.cls-toast .k{display:block;color:var(--glow);font-size:.78rem;font-weight:700;letter-spacing:.4em}
-.cls-toast b{display:block;margin:.35rem 0 .1rem;font-size:1.1rem;letter-spacing:.06em}
-.cls-toast .n{display:block;font-size:1.8rem;font-weight:900;color:var(--glow);font-variant-numeric:tabular-nums;letter-spacing:.05em}
-.cls-toast small{display:block;margin-top:.2rem;color:var(--dim);font-size:.8rem;line-height:1.5}
-.cls-toast .bar{position:absolute;left:0;bottom:0;width:100%;height:3px;background:var(--gold);transform-origin:left}
+.cls-toast .l{flex:1;min-width:0}
+.cls-toast .k{display:block;color:#8fa3bd;font-size:.68rem;font-weight:700;letter-spacing:.42em}
+.cls-toast b{display:block;margin:.3rem 0 0;font-size:1.02rem;letter-spacing:.06em}
+.cls-toast .n{flex:none;font-size:1.9rem;font-weight:800;color:#f4f8ff;font-variant-numeric:tabular-nums;letter-spacing:.04em;
+  text-shadow:0 0 16px rgba(160,200,255,.35)}
+.cls-toast small{display:block;margin-top:.25rem;color:#7d8798;font-size:.76rem;line-height:1.5}
+.cls-toast .bar{position:absolute;left:0;bottom:0;width:100%;height:2px;background:linear-gradient(90deg,#5b6b85,#dfe9f7);transform-origin:left}
 @media (prefers-reduced-motion:reduce){.cls-toast,.cls-toast.out{animation:none}}
 /* 0秒で出る「現在閉鎖中です」の全画面: 入場前の閉鎖画面 (.perm) の複製 */
 .perm.relock{display:flex;z-index:310}
@@ -1084,6 +1088,24 @@ main input[type=password]{pointer-events:auto}
     const rawPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () { try { media.push(this); } catch (e) { /* 何もしない */ } return rawPlay.apply(this, arguments); };
   } catch (e) { /* 何もしない */ }
+  // 短いお知らせを右下に出す (数秒で引っ込む)。ほかの場所 (入場前の閉鎖画面・開発者機能) からも window.__osToast(見出し, 説明) で呼べる
+  window.__osToast = function (title, text, sec) {
+    try {
+      const old = document.querySelector('.cls-toast.info');
+      if (old) old.remove();
+      const el = document.createElement('div');
+      el.className = 'cls-toast info';
+      el.setAttribute('role', 'status');
+      const l = document.createElement('div'); l.className = 'l';
+      const k = document.createElement('span'); k.className = 'k'; k.textContent = 'お知らせ';
+      const b = document.createElement('b'); b.textContent = title;
+      l.append(k, b);
+      if (text) { const sm = document.createElement('small'); sm.textContent = text; l.append(sm); }
+      el.append(l);
+      document.body.append(el);
+      setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, (sec || 5) * 1000);
+    } catch (e) { /* 出せない環境では何もしない */ }
+  };
   const isAdmin = () => {
     try {
       const c = JSON.parse(document.getElementById('dev-cfg').textContent);
@@ -1116,9 +1138,11 @@ main input[type=password]{pointer-events:auto}
     const k = document.createElement('span'); k.className = 'k'; k.textContent = 'お知らせ';
     const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
     const n = document.createElement('span'); n.className = 'n'; n.setAttribute('aria-hidden', 'true');
-    const sm = document.createElement('small'); sm.textContent = 'カウントダウンが 0 になると、曲が止まって閉鎖中の画面になります';
+    const sm = document.createElement('small'); sm.textContent = '0 になると曲が止まり、閉鎖中の画面になります';
     const bar = document.createElement('i'); bar.className = 'bar';
-    toast.append(k, t, n, sm, bar);
+    const lft = document.createElement('div'); lft.className = 'l';
+    lft.append(k, t, sm);
+    toast.append(lft, n, bar);
     document.body.append(toast);
     const total = COUNT_SEC * 1000;
     const end = Date.now() + total;   // 端末の時計が止まっても (裏タブなど) 残り時間がずれないよう、終わりの時刻で数える
@@ -1261,8 +1285,11 @@ main input[type=password]{pointer-events:auto}
       }
     };
     // 予告中 (まもなく入場できます) ⇔ 通常 (現在閉鎖中です) の切り替え。変わったときだけ、文字が左から流れて出し直される
+    let lastNotice = notice;
     const applyNotice = () => {
       if (done || opened) return;
+      if (lastNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
+      lastNotice = notice;
       const H = notice ? NOTE.h : '現在閉鎖中です';
       const S = notice ? NOTE.s : (scr ? '閉鎖解除後、サイトに戻れます' : '開放されると、「戻る」ボタンが出ます');
       if (scr) { wipeText(scr.querySelector('.perm-t'), H); wipeText(scr.querySelector('.perm-s'), S); }
@@ -2517,6 +2544,7 @@ main input[type=password]{pointer-events:auto}
             if (sessionAdmin()) { admitted(); return; }
             // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
             const swapAnim = waiting && notice !== shownNotice;
+            if (swapAnim && shownNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
             shownNotice = notice;
             set(false, '現在閉鎖中です', '開放後にお越しください', '', swapAnim);
             if (adm) adm.hidden = false;
@@ -3090,6 +3118,7 @@ main input[type=password]{pointer-events:auto}
     try {
       await putClosed(clNow, want, want ? 'site: notice on' : 'site: notice off');
       clNotice = want; paintClose();
+      if (!want && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '閉鎖画面は「現在閉鎖中です」に戻ります');
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
     } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
     clBusy = false; if (clBtn) clBtn.disabled = false; paintNotice();
