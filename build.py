@@ -14,7 +14,9 @@
   version.json    ← build.py が自動で作る。「サイトが更新されました」の判定に使う
   closed.json     ← 開発者機能の「サイトを閉鎖する」ボタンが GitHub 上に作る。中が {"closed": true} だと閉鎖扱い ({"closed": false} か無いと公開)
                     {"closed": true, "notice": true} は「閉鎖解除の予告中」(開発者機能の「サイトの閉鎖解除を予告する」ボタン)。閉鎖画面が
-                    「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変わる (閉鎖はそのまま)
+                    「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変わる (閉鎖はそのまま)。
+                    予告を取り消すと ("notice" を外すと)、予告中の画面を見ていた人の閉鎖画面は
+                    「申し訳ありません、引き続き閉鎖を続けます / 諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。」に変わる
                     ※ ボタンはGitHubに直接書き込むので、次に push する前に git pull しておく (watch.py 任せなら、エラーが出たときだけ git pull)
 
 使い方:
@@ -715,6 +717,11 @@ CLOSE_JS = r"""
   // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
   let notice = false;
   const NOTE = { h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください' };
+  // 予告が取り消されたあと (予告中の画面を見ていた人の画面): 「現在閉鎖中です」ではなく、お詫びの文言にする
+  const CANCEL = { h: '申し訳ありません、引き続き閉鎖を続けます', s: '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' };
+  let cancelled = false;
+  const headText = () => (notice ? NOTE.h : (cancelled ? CANCEL.h : '現在閉鎖中です'));
+  const subText = (dflt) => (notice ? NOTE.s : (cancelled ? CANCEL.s : dflt));
   // 文言を差し替えて、左から右へ流れるように出し直す (入場前の画面と同じ動き)
   function wipeText(el, text) {
     if (!el || el.textContent === text) return;
@@ -830,6 +837,7 @@ CLOSE_JS = r"""
   // 0秒: 曲を止めて、入場前の閉鎖画面と同じ見た目 (背景・立ち絵・「現在閉鎖中です」・左端の「管理者」) を出す。ページ移動も読み込み直しもしない。
   // 開放されたら「お待たせいたしました」と「戻る」ボタンを出し、押すとサイトに戻る (止めた曲もまた流れる)
   function lockDown() {
+    cancelled = false;   // あたらしい閉鎖なので、前の「予告取り消し」の表示は引き継がない
     let box = null, t = null, sm = null;   // 入場前の閉鎖画面が無いときだけ使う、予備の全画面
     const playing = [];
     const collect = (m) => { if (m && !m.paused && playing.indexOf(m) < 0) playing.push(m); };
@@ -852,8 +860,8 @@ CLOSE_JS = r"""
       scr.querySelectorAll('script').forEach((e) => e.remove());
       scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
       const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
-      if (h) h.textContent = notice ? NOTE.h : '現在閉鎖中です';
-      if (s) s.textContent = notice ? NOTE.s : '閉鎖解除後、サイトに戻れます';
+      if (h) h.textContent = headText();
+      if (s) s.textContent = subText('閉鎖解除後、サイトに戻れます');
       if (st) st.hidden = true;
       adm = scr.querySelector('.perm-adm');
       if (adm) {
@@ -872,8 +880,8 @@ CLOSE_JS = r"""
       box.className = 'cls lock';
       box.setAttribute('role', 'alert');
       t = document.createElement('b'); sm = document.createElement('small');
-      t.textContent = notice ? NOTE.h : '現在閉鎖中です';
-      sm.textContent = notice ? NOTE.s : '開放されると、「戻る」ボタンが出ます';
+      t.textContent = headText();
+      sm.textContent = subText('開放されると、「戻る」ボタンが出ます');
       box.append(t, sm);
       document.body.append(box);
     }
@@ -935,10 +943,14 @@ CLOSE_JS = r"""
     let lastNotice = notice;
     const applyNotice = () => {
       if (done || opened) return;
-      if (lastNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
+      if (lastNotice && !notice) {   // 予告が取り消された: お詫びの文言にする (また予告されたら、予告の文言に戻る)
+        cancelled = true;
+        if (window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
+      }
+      if (notice) cancelled = false;
       lastNotice = notice;
-      const H = notice ? NOTE.h : '現在閉鎖中です';
-      const S = notice ? NOTE.s : (scr ? '閉鎖解除後、サイトに戻れます' : '開放されると、「戻る」ボタンが出ます');
+      const H = headText();
+      const S = subText(scr ? '閉鎖解除後、サイトに戻れます' : '開放されると、「戻る」ボタンが出ます');
       if (scr) { wipeText(scr.querySelector('.perm-t'), H); wipeText(scr.querySelector('.perm-s'), S); }
       else { t.textContent = H; sm.textContent = S; }
     };
@@ -2019,7 +2031,8 @@ SOUND_JS = r"""
       let isAdmin = false;
       let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
       // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は「まもなく入場できます」に変わる
-      let notice = false, shownNotice = false;
+      // cancelled: 予告中の画面を見ていた人に、予告の取り消しを伝える状態 (お詫びの文言を出す)
+      let notice = false, shownNotice = false, cancelled = false;
       // 文言を差し替える。anim が true のときは、左から右へ流れるように出し直す (入場アニメと同じ動き)
       const put = (el, text, anim) => {
         if (!el || el.textContent === text) return;
@@ -2039,8 +2052,9 @@ SOUND_JS = r"""
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
-        put(h2, ok ? orig.h : (notice ? 'まもなく入場できます' : '現在閉鎖中です'), anim);
-        put(sub, ok ? orig.s : (notice ? '閉鎖解除までもうしばらくお待ちください' : '閉鎖解除後、サイトに入れます'), anim);
+        put(h2, ok ? orig.h : (notice ? 'まもなく入場できます' : (cancelled ? '申し訳ありません、引き続き閉鎖を続けます' : '現在閉鎖中です')), anim);
+        put(sub, ok ? orig.s : (notice ? '閉鎖解除までもうしばらくお待ちください'
+          : (cancelled ? '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' : '閉鎖解除後、サイトに入れます')), anim);
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
@@ -2113,6 +2127,8 @@ SOUND_JS = r"""
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
             // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
+            if (notice) cancelled = false;
+            else if (waiting && shownNotice) cancelled = true;   // 予告中だった画面で、予告が取り消された
             const swapAnim = waiting && notice !== shownNotice;
             if (swapAnim && shownNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
             shownNotice = notice;
@@ -3981,13 +3997,13 @@ DEV_JS = r"""
     if (clNow === null || !(clNow || clBuild)) return;
     const want = !clNotice;
     if (!window.confirm(want ? '閉鎖画面の文言を「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変えます (閉鎖はそのままです)。よろしいですか?'
-                             : '予告を取り消して、閉鎖画面を「現在閉鎖中です」に戻します。よろしいですか?')) return;
+                             : '予告を取り消します。予告を見ていた方の閉鎖画面には「申し訳ありません、引き続き閉鎖を続けます」と表示されます (閉鎖はそのままです)。よろしいですか?')) return;
     clBusy = true; nBtn.disabled = true; if (clBtn) clBtn.disabled = true;
     if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
       await putClosed(clNow, want, want ? 'site: notice on' : 'site: notice off');
       clNotice = want; paintClose();
-      if (!want && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '閉鎖画面は「現在閉鎖中です」に戻ります');
+      if (!want && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '閉鎖画面には「申し訳ありません、引き続き閉鎖を続けます」と表示されます');
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
     } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
     clBusy = false; if (clBtn) clBtn.disabled = false; paintNotice();
