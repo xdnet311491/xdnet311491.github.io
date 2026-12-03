@@ -660,9 +660,9 @@ UPDATE_JS = r"""
 })();
 """
 
-# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出して、0秒で曲を止めて「現在閉鎖中です」の全画面にする
-# ・ページ移動 (読み込み直し) は自動ではしない。閉鎖が解除されたら「入場画面にもどる」ボタンを出し、押すと読み込み直す (GAS の中でも確実に動くように)
-# ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る
+# サイトに入っている最中に閉鎖されたら、「まもなく閉鎖されます (あと3秒)」を出し、0秒で曲を止めて、入場前の閉鎖画面と同じ見た目の「現在閉鎖中です」を出す
+# ・開放されたら「開放されました」のあと、そのままサイトに戻る (ページ移動も読み込み直しもしない。止めた曲もまた流れる)
+# ・見るもの: version.json の closed と closed.json の closed (入場前の確認と同じ)。10秒ごとに見る (閉鎖画面のあいだは5秒ごと)
 # ・管理者 (開発者機能のパスワードを入れた人) は追い出さない。入場前の画面 (perm-on) のあいだは何もしない
 CLOSE_CSS = """
 .cls{position:fixed;inset:0;z-index:300;display:grid;place-content:center;justify-items:center;gap:.8rem;text-align:center;
@@ -672,9 +672,8 @@ CLOSE_CSS = """
 .cls span{font-size:clamp(1rem,3.6vw,1.4rem);color:var(--glow);font-variant-numeric:tabular-nums}
 .cls small{color:var(--dim)}
 .cls.lock{background:#050711}
-.cls button{appearance:none;font:inherit;cursor:pointer;margin-top:.6rem;padding:.7rem 2.2rem;border:0;border-radius:999px;
-  background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f;font-weight:900;letter-spacing:.2em;animation:cls-in .4s ease both}
-.cls button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+/* 0秒で出る「現在閉鎖中です」の全画面: 入場前の閉鎖画面 (.perm) の複製。カウントダウンの上に重ねる */
+.perm.relock{display:flex;z-index:310}
 """
 
 CLOSE_JS = r"""
@@ -682,7 +681,7 @@ CLOSE_JS = r"""
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
-  // 再生された音声を覚えておく (閉鎖の0秒で、流れている曲を止めるため)
+  // 再生された音声を覚えておく (閉鎖の0秒で流れている曲を止めて、開放されたらまた流すため)
   const media = [];
   try {
     const rawPlay = HTMLMediaElement.prototype.play;
@@ -731,41 +730,71 @@ CLOSE_JS = r"""
       lockDown(box, t, n, sm);
     }, 1000);
   }
-  // 0秒: 曲を止めて「現在閉鎖中です」の全画面にする。ページ移動はしない。
-  // 解除されたら「入場画面にもどる」ボタンを出す (押したときに読み込み直す = 入場前の画面に戻る)
+  // 0秒: 曲を止めて、入場前の閉鎖画面と同じ見た目 (背景・立ち絵・「現在閉鎖中です」) を出す。ページ移動も読み込み直しもしない。
+  // 開放されたら「開放されました」を見せて、そのままサイトに戻る (止めた曲もまた流れる)
   function lockDown(box, t, n, sm) {
-    try { media.forEach((m) => { try { m.pause(); } catch (e) { /* 何もしない */ } }); } catch (e) { /* 何もしない */ }
-    document.querySelectorAll('audio,video').forEach((m) => { try { m.pause(); } catch (e) { /* 何もしない */ } });
-    box.classList.add('lock');
-    t.textContent = '現在閉鎖中です';
-    n.textContent = '';
-    sm.textContent = '開放されると、ここにボタンが出ます';
+    const playing = [];
+    const collect = (m) => { if (m && !m.paused && playing.indexOf(m) < 0) playing.push(m); };
+    try { media.forEach(collect); } catch (e) { /* 何もしない */ }
+    document.querySelectorAll('audio,video').forEach(collect);
+    playing.forEach((m) => { try { m.pause(); } catch (e) { /* 何もしない */ } });
+
+    // 入場前の閉鎖画面を複製して使う (複製には動きの仕掛けが付かないので、押せない見た目だけが残る)
+    let scr = null;
+    const src = document.querySelector('.perm');
+    if (src) {
+      scr = src.cloneNode(true);
+      scr.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+      scr.removeAttribute('aria-labelledby');
+      scr.setAttribute('aria-label', '現在閉鎖中です');
+      scr.className = 'perm go relock';
+      const bgs = scr.querySelectorAll('.perm-bg');
+      for (let i = 0; i < bgs.length - 1; i++) bgs[i].remove();
+      scr.querySelectorAll('script,.perm-adm').forEach((e) => e.remove());
+      scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
+      const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
+      if (h) h.textContent = '現在閉鎖中です';
+      if (s) s.textContent = '閉鎖解除後、サイトに戻れます';
+      if (st) st.hidden = true;
+      document.body.append(scr);
+      setTimeout(() => box.remove(), 800);   // 閉鎖画面が出きってから、カウントダウンを外す
+    } else {
+      box.classList.add('lock');
+      t.textContent = '現在閉鎖中です';
+      n.textContent = '';
+      sm.textContent = '開放されると、自動でサイトに戻ります';
+    }
+
     let done = false;
     const poll = async () => {
       if (done) return;
       try {
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
-        if (!(a || b)) { reopen(); return; }
+        if (!(a || b)) back();
       } catch (e) { /* つながらないときは、次の確認を待つ */ }
     };
-    const reopen = () => {
+    const onVis = () => { if (!document.hidden) poll(); };
+    const back = () => {
       if (done) return;
       done = true;
       clearInterval(pv);
-      t.textContent = '開放されました';
-      sm.textContent = '';
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = '入場画面にもどる';
-      btn.addEventListener('click', () => {
-        location.replace(location.pathname + '?c=' + Date.now());   // 読み込み直し = 入場前の画面に戻る
-      });
-      box.append(btn);
-      btn.focus({ preventScroll: true });
+      document.removeEventListener('visibilitychange', onVis);
+      const leave = () => {
+        if (scr) { scr.classList.add('gone'); setTimeout(() => scr.remove(), 700); } else { box.remove(); }
+        playing.forEach((m) => { try { const r = m.play(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* 何もしない */ } });
+        shown = false;   // また閉鎖されたら、もう一度出せるようにする
+        timer = setInterval(check, 10000);
+      };
+      if (scr) {
+        const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s');
+        if (h) h.textContent = '開放されました';
+        if (s) s.textContent = '';
+      } else { t.textContent = '開放されました'; sm.textContent = ''; }
+      setTimeout(leave, 900);
     };
     const pv = setInterval(poll, 5000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+    document.addEventListener('visibilitychange', onVis);
   }
   timer = setInterval(check, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
@@ -1788,6 +1817,9 @@ SOUND_JS = r"""
         const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
         const finish = () => {
           permEl.classList.remove('leaving');
+          const gb = permEl.querySelector('.perm-go');
+          if (gb) gb.remove();
+          [yes, no].forEach((b) => { if (b) b.style.display = ''; });
           if (adm) adm.hidden = true;
           set(true, orig.h, orig.s, '');   // このあと通常の入場アニメが、文言を左から出し直す
           if (yes) yes.focus({ preventScroll: true });
@@ -1795,6 +1827,22 @@ SOUND_JS = r"""
         if (calm || !permEl.classList.contains('go')) { finish(); return; }
         permEl.classList.add('leaving');
         setTimeout(finish, 700);
+      };
+      // 閉鎖解除を待っていた人: 「開放されました」と「音声選択へ」ボタンを出す。押したら、文言が右へ逃げて、通常の文言 (音声選択) になる
+      const offerOpen = () => {
+        clearTimeout(timer);
+        if (adm) adm.hidden = true;
+        if (sub) sub.textContent = '開放されました';
+        const wrap = permEl.querySelector('.perm-btns');
+        if (!wrap) { reopen(); return; }
+        [yes, no].forEach((b) => { if (b) b.style.display = 'none'; });
+        const gb = document.createElement('button');
+        gb.type = 'button';
+        gb.className = 'pb yes perm-go';
+        gb.innerHTML = '<span>音声選択へ</span><small>NEXT</small>';
+        gb.addEventListener('click', reopen, { once: true });
+        wrap.append(gb);
+        gb.focus({ preventScroll: true });
       };
       const admitted = () => {
         isAdmin = true;
@@ -1832,7 +1880,7 @@ SOUND_JS = r"""
             if (adm) adm.hidden = false;
             waiting = true;
           } else {
-            if (waiting) { waiting = false; reopen(); return; }   // 閉鎖解除を待っていた人: 文言が右へ逃げていく
+            if (waiting) { waiting = false; offerOpen(); return; }   // 閉鎖解除を待っていた人: ボタンを出す
             if (adm) adm.hidden = true;
             set(true, orig.h, orig.s, '');
             if (yes) yes.focus({ preventScroll: true });
