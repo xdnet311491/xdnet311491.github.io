@@ -754,6 +754,7 @@ CLOSE_JS = r"""
       scr.className = 'perm go relock';
       const bgs = scr.querySelectorAll('.perm-bg');
       for (let i = 0; i < bgs.length - 1; i++) bgs[i].remove();
+      const oldScript = src.querySelector('script');   // 背景を5秒ごとに切り替える仕掛け (複製では動かないので、作り直して動かす)
       scr.querySelectorAll('script').forEach((e) => e.remove());
       scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
       const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
@@ -767,6 +768,11 @@ CLOSE_JS = r"""
         const bx = adm.querySelector('.perm-adm-box'); if (bx) bx.hidden = true;
       }
       document.body.append(scr);
+      if (oldScript) {
+        const ns = document.createElement('script');
+        ns.textContent = oldScript.textContent;
+        scr.append(ns);   // 入場前の画面と同じく、背景が次々に塗り替わる
+      }
       setTimeout(() => box.remove(), 800);   // 閉鎖画面が出きってから、カウントダウンを外す
     } else {
       box.classList.add('lock');
@@ -798,21 +804,29 @@ CLOSE_JS = r"""
       gb.type = 'button';
       gb.addEventListener('click', enterSite, { once: true });
       if (scr) {
-        const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s');
-        if (h) h.textContent = 'お待たせいたしました';
-        if (s) s.textContent = '開放されました';
-        if (adm) adm.hidden = true;
-        scr.querySelectorAll('.pb').forEach((b) => { b.style.display = 'none'; });
-        gb.className = 'pb yes perm-go';
-        gb.innerHTML = '<span>戻る</span><small>BACK</small>';
-        (scr.querySelector('.perm-btns') || scr.querySelector('.perm-in') || scr).append(gb);
+        // 入場前の画面と同じ動き: 閉鎖中の文言もボタンも管理者タブも右へそそくさと逃げて、
+        // そのあと「お待たせいたしました」と「戻る」ボタンが、左から流れるように出てくる
+        const swap = () => {
+          const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s');
+          if (h) h.textContent = 'お待たせいたしました';
+          if (s) s.textContent = '開放されました';
+          if (adm) adm.hidden = true;
+          scr.querySelectorAll('.pb').forEach((b) => { b.style.display = 'none'; });
+          gb.className = 'pb yes perm-go';
+          gb.innerHTML = '<span>戻る</span><small>BACK</small>';
+          (scr.querySelector('.perm-btns') || scr.querySelector('.perm-in') || scr).append(gb);
+          scr.classList.remove('leaving');
+          gb.focus({ preventScroll: true });
+        };
+        if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) swap();
+        else { scr.classList.add('leaving'); setTimeout(swap, 700); }
       } else {
         t.textContent = 'お待たせいたしました';
         sm.textContent = '開放されました';
         gb.textContent = '戻る';
         box.append(gb);
+        gb.focus({ preventScroll: true });
       }
-      gb.focus({ preventScroll: true });
     };
     const poll = async () => {
       if (done || opened) return;
