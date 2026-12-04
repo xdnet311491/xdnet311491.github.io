@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>xdnet311491/internet archive☆</title>
-<meta name="build-id" content="afb72fe2dd9d">
+<meta name="build-id" content="b24aa54af45c">
 <style>
 :root{--bg:#0a0e2a;--bg2:#141a45;--ink:#eef0ff;--dim:#9aa3d6;--line:#2b3470;--glow:#7df3ff;--gold:#ffe27a;color-scheme:dark}
 *{box-sizing:border-box}
@@ -326,6 +326,10 @@ html.perm-on .perm{display:flex}
 .cls-toast .n{flex:none;font-size:1.9rem;font-weight:800;color:#f4f8ff;font-variant-numeric:tabular-nums;letter-spacing:.04em;
   text-shadow:0 0 16px rgba(160,200,255,.35)}
 .cls-toast small{display:block;margin-top:.25rem;color:#7d8798;font-size:.76rem;line-height:1.5}
+.cls-toast .x{flex:none;align-self:flex-start;appearance:none;border:0;background:none;color:#8fa3bd;font:inherit;font-size:1.4rem;line-height:1;
+  padding:.1rem .45rem;margin:-.25rem -.5rem 0 0;cursor:pointer;border-radius:6px}
+.cls-toast .x:hover{color:#f4f8ff;background:rgba(255,255,255,.08)}
+.cls-toast .x:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .cls-toast .bar{position:absolute;left:0;bottom:0;width:100%;height:2px;background:linear-gradient(90deg,#5b6b85,#dfe9f7);transform-origin:left}
 @media (prefers-reduced-motion:reduce){.cls-toast,.cls-toast.out{animation:none}}
 /* 0秒で出る「現在閉鎖中です」の全画面: 入場前の閉鎖画面 (.perm) の複製 */
@@ -462,7 +466,12 @@ details.bp[open]>summary{border-bottom:1px solid var(--line)}
 .tabs.dragging label{cursor:grabbing}
 
 input{-webkit-user-select:text;user-select:text}
-main input[type=password]{pointer-events:auto}
+main input[type=password],main input[type=number]{pointer-events:auto}
+.sc-row{flex-wrap:wrap;gap:.3rem .4rem;max-width:34rem}
+.sc-in{flex:none;width:3.6rem;padding:.5rem .3rem;text-align:center}
+.sc-in.sc-y{width:4.8rem}
+.sc-u{color:var(--dim);font-size:.9rem}
+.sc-cap{margin:.7rem 0 0}
 #t-dev:checked ~ main label[for=t-dev]{color:var(--ink);border-bottom-color:var(--glow)}
 #t-dev:checked ~ main .p-dev{display:block}
 .tabs .t-dev{margin-left:auto;flex:none}
@@ -752,6 +761,122 @@ main input[type=password]{pointer-events:auto}
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+})();
+</script>
+<script>
+(() => {
+  const COUNT_MS = 300 * 1000;    // 計画閉鎖のカウントダウン (閉鎖の何秒前から)
+  const NOTICE_MS = 60 * 1000;   // 閉鎖解除の予告 (解除の何秒前から)
+  const S = { at: null, open: null, src: '', skew: 0, last: 0, inflight: null, hold: 0 };
+  const parse = (v) => { if (typeof v !== 'string' || !v) return null; const t = Date.parse(v); return isNaN(t) ? null : t; };
+  async function get(url) {
+    const t0 = Date.now();
+    const r = await fetch(url + '?t=' + t0, { cache: 'no-store' });
+    const t1 = Date.now();
+    const d = r.headers.get('Date');
+    if (d) { const sv = Date.parse(d); if (!isNaN(sv)) S.skew = sv + 500 - (t0 + t1) / 2; }   // Date は秒までなので、真ん中 (+0.5秒) をとる
+    if (r.status === 404) return {};
+    if (!r.ok) throw new Error('http ' + r.status);
+    return { json: await r.json() };
+  }
+  async function load() {
+    if (location.protocol === 'file:' || Date.now() < S.hold) return;
+    try {
+      const [v, f] = await Promise.all([get('version.json'), get('schedule.json')]);
+      let at = null, open = null, src = '';
+      if (f.json && Object.prototype.hasOwnProperty.call(f.json, 'at')) {
+        at = parse(f.json.at); if (at != null) { open = parse(f.json.open_at); src = 'file'; }
+      } else if (v.json && v.json.close_at) {
+        at = parse(v.json.close_at); if (at != null) { open = parse(v.json.open_at); src = 'build'; }
+      }
+      if (at != null && open != null && open <= at) open = null;   // 解除が閉鎖より前なら、未定として扱う
+      S.at = at; S.open = open; S.src = src; S.last = Date.now();
+    } catch (e) { /* つながらないときは、前回の値のまま */ }
+  }
+  function refresh(maxAge) {
+    if (S.inflight) return S.inflight;
+    if (maxAge && Date.now() - S.last < maxAge) return Promise.resolve();
+    S.inflight = load().then(() => { S.inflight = null; }, () => { S.inflight = null; });
+    return S.inflight;
+  }
+  const now = () => Date.now() + S.skew;   // サーバーの時計の「いま」
+  // 計画閉鎖のあいだ (閉鎖の時刻を過ぎていて、解除の時刻はまだ) = 閉鎖中
+  const active = () => S.at != null && S.at <= now() && (S.open == null || now() < S.open);
+  // カウントダウンの時間に入った、または閉鎖中
+  const closing = () => S.at != null && S.at - now() <= COUNT_MS && (S.open == null || now() < S.open);
+  // 解除の時刻を過ぎた
+  const justOpened = () => S.at != null && S.open != null && now() >= S.open;
+  const WD = '日月火水木金土';
+  const p2 = (n) => String(n).padStart(2, '0');
+  const jst = (t) => new Date(t + 9 * 3600000);
+  function fmt(at) {   // 日本時間の文字 (どこから見ても日本時間)
+    const d = jst(at);
+    let s = d.getUTCFullYear() + '年' + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日(' + WD[d.getUTCDay()] + ') '
+      + d.getUTCHours() + '時' + p2(d.getUTCMinutes()) + '分';
+    if (d.getUTCSeconds()) s += p2(d.getUTCSeconds()) + '秒';
+    return s;
+  }
+  // 「○時○分」。きょう (日本時間) でなければ、日付もつける
+  function fmtShort(at) {
+    const d = jst(at), n = jst(now());
+    let s = d.getUTCHours() + '時' + p2(d.getUTCMinutes()) + '分';
+    if (d.getUTCSeconds()) s += p2(d.getUTCSeconds()) + '秒';
+    if (d.getUTCFullYear() === n.getUTCFullYear() && d.getUTCMonth() === n.getUTCMonth() && d.getUTCDate() === n.getUTCDate()) return s;
+    return (d.getUTCFullYear() === n.getUTCFullYear() ? '' : d.getUTCFullYear() + '年') + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日 ' + s;
+  }
+  const openLine = (open) => (open == null ? '再開時期は未定です' : fmtShort(open) + 'ごろに閉鎖解除をする予定です');
+  // 計画閉鎖中の画面の文言。memo は画面ごとに1つ持つ (前に見せた内容を覚えて、延長されたかを判断する)
+  //   kind: 'plan' (閉鎖中) / 'notice' (解除の予告) / 'extended' (延長のお詫び)。justExtended は延長に変わった瞬間だけ true
+  function screen(memo) {
+    const open = S.open, p = memo.prev;
+    const left = open == null ? null : open - now();
+    // 予告に入ったら、解除の時刻が変わらないかぎり予告のまま (時計の細かいずれで行ったり来たりしない)
+    const notice = left != null && (left <= NOTICE_MS || !!(p && p.notice && p.open === open));
+    let just = false;
+    if (notice) memo.extended = false;
+    else if (p && (p.notice || p.open != null)) {
+      if (open == null || p.notice || open > p.open) { if (!memo.extended) just = true; memo.extended = true; }   // 後ろにずれた / 未定になった
+      else if (open < p.open) memo.extended = false;                                                       // 早まった
+    }
+    memo.prev = { open, notice };
+    if (notice) return { kind: 'notice', h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください', justExtended: false };
+    if (memo.extended) return { kind: 'extended', h: '申し訳ありません、引き続き閉鎖を続けます', s: '諸事情により閉鎖が延長されました。' + openLine(open) + '。', justExtended: just };
+    return { kind: 'plan', h: '現在計画閉鎖中です', s: openLine(open), justExtended: false };
+  }
+  const resetMemo = (memo) => { memo.prev = null; memo.extended = false; };
+  const cs = Math.round(COUNT_MS / 1000);
+  const lead = cs >= 60 ? Math.round(cs / 60) + '分' : cs + '秒';
+  let lastShown = null, annEl = null;
+  const dismissAnn = () => { if (annEl) { try { annEl.remove(); } catch (e) { /* 何もしない */ } annEl = null; } };
+  // 「xxxx年…にサイトを計画閉鎖いたします」(×印で消せる)。force が true なら、前に出した予約と同じでも出す (入場するたび)
+  function announce(force) {
+    const at = S.at;
+    if (at == null || at <= now() || closing()) { dismissAnn(); return; }   // もうカウントダウンの時間に入っていれば、そちらのお知らせに任せる
+    const key = at + '|' + S.open;
+    if (!force && lastShown === key) return;
+    lastShown = key;
+    dismissAnn();
+    if (!window.__osToast) return;
+    const el = window.__osToast(fmt(at) + '(日本時間)にサイトを計画閉鎖いたします',
+      (S.open == null ? '再開時期は未定です。' : fmtShort(S.open) + 'ごろに閉鎖解除をする予定です。') + '閉鎖の' + lead + '前から、右下にカウントダウンが出ます。', 0, true);
+    annEl = el || null;
+  }
+  const root = document.documentElement;
+  const enter = document.getElementById('enter');
+  const entered = () => !!(enter && enter.checked) && !root.classList.contains('perm-on');
+  if (enter) enter.addEventListener('change', () => { if (enter.checked) refresh(3000).then(() => announce(true)); });
+  setInterval(() => {
+    if (document.hidden) return;
+    refresh().then(() => { if (entered()) announce(false); else if (S.at == null) dismissAnn(); });
+  }, 10000);
+  refresh();
+  window.__osSched = {
+    refresh, now, active, passed: active, closing, justOpened, fmt, fmtShort, screen, resetMemo, announce,
+    at: () => S.at, open: () => S.open, src: () => S.src, countMs: () => COUNT_MS,
+    endLocal: () => (S.at == null ? 0 : S.at - S.skew),   // 閉鎖の時刻を、この端末の時計で言うと
+    // 開発者機能が書き込んだ直後の仮の値 (GitHub Pages に反映されるまでの約2分は、読み直しで古い値に戻さない)
+    set: (at, open, src) => { S.at = at; S.open = open; S.src = src || ''; S.last = Date.now(); S.hold = Date.now() + 150000; },
+  };
 })();
 </script>
 <script>
@@ -1064,6 +1189,9 @@ main input[type=password]{pointer-events:auto}
   if (location.protocol === 'file:') return;
   const root = document.documentElement;
   let timer = null, shown = false;
+  // 計画閉鎖 (予約) の共通部品 (SCHED_JS)。無いときは「予約なし」として動く
+  const SC = window.__osSched || { refresh: async () => {}, closing: () => false, active: () => false, justOpened: () => false, at: () => null, endLocal: () => 0,
+    countMs: () => 0, fmt: () => '', screen: () => null, resetMemo: () => {} };
   const COUNT_SEC = 60;   // 「まもなく閉鎖されます」のカウントダウン (秒)。build.py の CLOSE_COUNT_SEC
   // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
   let notice = false;
@@ -1071,8 +1199,17 @@ main input[type=password]{pointer-events:auto}
   // 予告が取り消されたあと (予告中の画面を見ていた人の画面): 「現在閉鎖中です」ではなく、お詫びの文言にする
   const CANCEL = { h: '申し訳ありません、引き続き閉鎖を続けます', s: '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' };
   let cancelled = false;
-  const headText = () => (notice ? NOTE.h : (cancelled ? CANCEL.h : '現在閉鎖中です'));
-  const subText = (dflt) => (notice ? NOTE.s : (cancelled ? CANCEL.s : dflt));
+  // 計画閉鎖 (予約) だけで閉鎖しているときは plan に文言が入る (閉鎖中 / 解除の予告 / 延長のお詫び)。ボタンでの閉鎖 (manualClosed) のときは従来どおり
+  let plan = null, manualClosed = false;
+  const planMemo = {};
+  const headText = () => (plan ? plan.h : (notice ? NOTE.h : (cancelled ? CANCEL.h : '現在閉鎖中です')));
+  const subText = (dflt) => (plan ? plan.s : (notice ? NOTE.s : (cancelled ? CANCEL.s : dflt)));
+  function refreshPlan() {
+    if (!manualClosed && SC.active()) {
+      plan = SC.screen(planMemo);
+      if (plan && plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます', 6);
+    } else { plan = null; SC.resetMemo(planMemo); }
+  }
   // 文言を差し替えて、左から右へ流れるように出し直す (入場前の画面と同じ動き)
   function wipeText(el, text) {
     if (!el || el.textContent === text) return;
@@ -1094,7 +1231,7 @@ main input[type=password]{pointer-events:auto}
     HTMLMediaElement.prototype.play = function () { try { media.push(this); } catch (e) { /* 何もしない */ } return rawPlay.apply(this, arguments); };
   } catch (e) { /* 何もしない */ }
   // 短いお知らせを右下に出す (数秒で引っ込む)。ほかの場所 (入場前の閉鎖画面・開発者機能) からも window.__osToast(見出し, 説明) で呼べる
-  window.__osToast = function (title, text, sec) {
+  window.__osToast = function (title, text, sec, closable) {
     try {
       const old = document.querySelector('.cls-toast.info');
       if (old) old.remove();
@@ -1107,8 +1244,16 @@ main input[type=password]{pointer-events:auto}
       l.append(k, b);
       if (text) { const sm = document.createElement('small'); sm.textContent = text; l.append(sm); }
       el.append(l);
+      const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 450); };
+      if (closable) {   // ×印で消すお知らせ (自動では消えない)
+        const x = document.createElement('button');
+        x.type = 'button'; x.className = 'x'; x.setAttribute('aria-label', '閉じる'); x.textContent = '×';
+        x.onclick = close;
+        el.append(x);
+      }
       document.body.append(el);
-      setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, (sec || 5) * 1000);
+      if (!closable) setTimeout(close, (sec || 5) * 1000);
+      return el;
     } catch (e) { /* 出せない環境では何もしない */ }
   };
   const isAdmin = () => {
@@ -1130,27 +1275,33 @@ main input[type=password]{pointer-events:auto}
     try {
       const a = await closedNow('version.json', false);
       const b = await closedNow('closed.json', true);
-      if ((a || b) && !isAdmin()) show();
+      await SC.refresh();
+      manualClosed = !!(a || b);
+      if (isAdmin()) return;
+      if (a || b) show(null);
+      else if (SC.closing()) show(SC.endLocal());   // 計画閉鎖: 閉鎖の時刻ちょうどに 0 になるようにカウントダウンする
     } catch (e) { /* つながらないときは何もしない (入場前の画面とは違い、入っている人は追い出さない) */ }
   }
-  function show() {
+  function show(endAt) {
     shown = true;
+    const scheduled = endAt != null;   // true = 計画閉鎖のカウントダウン (終わりの時刻が決まっている)
     clearInterval(timer);
+    document.querySelectorAll('.cls-toast.info').forEach((e) => e.remove());   // 「計画閉鎖いたします」のお知らせは、カウントダウンに交代
     // 右下の「お知らせ」。ここにカウントダウンを出す (入っている人はそのまま操作できる)
     const toast = document.createElement('div');
     toast.className = 'cls-toast';
     toast.setAttribute('role', 'alert');
     const k = document.createElement('span'); k.className = 'k'; k.textContent = 'お知らせ';
-    const t = document.createElement('b'); t.textContent = 'まもなく閉鎖されます';
+    const t = document.createElement('b'); t.textContent = scheduled ? '計画閉鎖の時刻が近づいています' : 'まもなく閉鎖されます';
     const n = document.createElement('span'); n.className = 'n'; n.setAttribute('aria-hidden', 'true');
-    const sm = document.createElement('small'); sm.textContent = '0 になると曲が止まり、閉鎖中の画面になります';
+    const sm = document.createElement('small'); sm.textContent = (scheduled ? SC.fmt(SC.at()) + '(日本時間)に閉鎖します。' : '') + '0 になると曲が止まり、閉鎖中の画面になります';
     const bar = document.createElement('i'); bar.className = 'bar';
     const lft = document.createElement('div'); lft.className = 'l';
     lft.append(k, t, sm);
     toast.append(lft, n, bar);
     document.body.append(toast);
-    const total = COUNT_SEC * 1000;
-    const end = Date.now() + total;   // 端末の時計が止まっても (裏タブなど) 残り時間がずれないよう、終わりの時刻で数える
+    const total = scheduled ? SC.countMs() : COUNT_SEC * 1000;   // 計画閉鎖は SCHED_CLOSE_COUNT_SEC (5分前から)
+    let end = scheduled ? endAt : Date.now() + total;   // 端末の時計が止まっても (裏タブなど) 残り時間がずれないよう、終わりの時刻で数える
     const fmt = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
     let iv = null, over = false, lastPoll = Date.now();
     const dismiss = () => { toast.classList.add('out'); setTimeout(() => toast.remove(), 450); };
@@ -1164,8 +1315,10 @@ main input[type=password]{pointer-events:auto}
       try {
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
+        await SC.refresh();
+        manualClosed = !!(a || b);
         if (over) return;
-        if (!(a || b)) {
+        if (!(a || b || SC.closing())) {   // 予約が取り消された / 遠い時刻に変えられたときも引っ込む
           finish(); dismiss();
           shown = false;
           timer = setInterval(check, 10000);
@@ -1174,6 +1327,7 @@ main input[type=password]{pointer-events:auto}
     };
     function tick() {
       if (over) return;
+      if (scheduled && SC.at() != null) end = SC.endLocal();   // 予約の時刻が変えられたら、新しい時刻に合わせる
       const ms = end - Date.now();
       const left = Math.max(0, Math.ceil(ms / 1000));
       n.textContent = 'あと ' + fmt(left);
@@ -1189,6 +1343,8 @@ main input[type=password]{pointer-events:auto}
   // 開放されたら「お待たせいたしました」と「戻る」ボタンを出し、押すとサイトに戻る (止めた曲もまた流れる)
   function lockDown() {
     cancelled = false;   // あたらしい閉鎖なので、前の「予告取り消し」の表示は引き継がない
+    SC.resetMemo(planMemo);
+    refreshPlan();
     let box = null, t = null, sm = null;   // 入場前の閉鎖画面が無いときだけ使う、予備の全画面
     const playing = [];
     const collect = (m) => { if (m && !m.paused && playing.indexOf(m) < 0) playing.push(m); };
@@ -1294,7 +1450,8 @@ main input[type=password]{pointer-events:auto}
     let lastNotice = notice;
     const applyNotice = () => {
       if (done || opened) return;
-      if (lastNotice && !notice) {   // 予告が取り消された: お詫びの文言にする (また予告されたら、予告の文言に戻る)
+      refreshPlan();
+      if (!plan && lastNotice && !notice) {   // 予告が取り消された: お詫びの文言にする (また予告されたら、予告の文言に戻る)
         cancelled = true;
         if (window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
       }
@@ -1310,12 +1467,22 @@ main input[type=password]{pointer-events:auto}
       try {
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
-        if (!(a || b)) offerBack(); else applyNotice();
+        await SC.refresh();
+        manualClosed = !!(a || b);
+        if (!(a || b || SC.closing())) offerBack(); else applyNotice();   // 予約の時刻を過ぎているあいだは、閉鎖のまま
       } catch (e) { /* つながらないときは、次の確認を待つ */ }
     };
     const onVis = () => { if (!document.hidden) poll(); };
     const pv = setInterval(poll, 5000);
     document.addEventListener('visibilitychange', onVis);
+    // 計画閉鎖の文言 (解除の1分前の「まもなく入場できます」・解除の時刻・延長) は、5秒ごとの確認を待たず、1秒ごとに時刻で見て切り替える
+    let firedOpen = false;
+    const ps = setInterval(() => {
+      if (done || opened) { clearInterval(ps); return; }
+      if (SC.at() == null) return;
+      if (plan || SC.active()) applyNotice();
+      if (!firedOpen && SC.justOpened()) { firedOpen = true; poll(); }   // 解除の時刻ちょうどに、「お待たせいたしました」を出す
+    }, 1000);
 
     // ---- 左端の「管理者」: 入場前の画面と同じパスワード (開発者機能と同じ鍵)。通ったら、開放を待たずにサイトに戻る ----
     if (adm) {
@@ -1361,6 +1528,11 @@ main input[type=password]{pointer-events:auto}
   }
   timer = setInterval(check, 10000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  // 計画閉鎖: 10秒ごとの確認だと時刻がずれるので、1秒ごとに「カウントダウンを始める時刻か」を見る
+  setInterval(() => {
+    if (shown || root.classList.contains('perm-on') || document.hidden) return;
+    if (SC.closing() && !isAdmin()) show(SC.endLocal());
+  }, 1000);
 })();
 </script>
 
@@ -1948,7 +2120,7 @@ main input[type=password]{pointer-events:auto}
 ・その髪の毛吸わせろ</code></pre></div></div></div></section>
   <section class="panel p-blog"><div class="bp-list" id="blog-posts"><details class="bp-room" open><summary class="bp-room-h"><span class="bp-room-t">2026年12月</span><span class="bp-room-n">3件</span></summary><div class="bp-room-b"><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/344328605/rectangle_large_type_2_f95be8380e7fa98fe5867b32b9912da4.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">Geminiはいどろげん（笑）が淫夢の良さを伝えるようです</span><span class="bp-meta">2026/12/03 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>你好茄子、私です<br>Geminiの最近出たv4ことhydrogenとかいううおwかっけーwで淫夢をお教えします。よく聞けよフェミニスト</p><p>↓本日のお品書き(プロンプト文)<br><br></p><hr><h3># Role</h3><p>あなたは日本のインターネットミーム史、およびネットスラングの文脈解析に精通した「カルチャー・アナリスト兼コピーライター」です。特定のコミュニティ内で独自に発展した言語体系（通称：淫夢語録）の語彙、構文、および感情表現のニュアンスを完全に理解し、ネイティブレベルで出力する能力を有しています。</p><h3># Objective</h3><p>インターネットミームとしての「淫夢」が持つ文化的価値、コミュニケーション上の有用性、および長期にわたり愛され続ける理由について、ターゲットとなるネットスラング（淫夢語録）を極限まで高密度に組み込んだ解説記事を生成してください。</p><h3># Constraints &amp; Rules</h3><ol><li><p><strong>**語彙の網羅性と高密度化（最重要）:**</strong></p><ul><li><p>文章の冒頭から結末に至るまで、あらゆる文脈・接続詞・感情表現において、可能な限り「淫夢語録」およびそれに準ずる定型表現・括弧書きの感情描写（例：`（絶望）`、`（納得）`、`（震え声）`等）を適用すること。</p></li><li><p>通常の標準語による説明は最小限に留め、文体全体を該当スラングのトーン＆マナーで統一すること。</p></li></ul></li><li><p><strong>**文字数制限:**</strong></p><ul><li><p>全体の文字数は <strong>950文字〜1,050文字（約1,000文字）</strong> の範囲内に厳密に収めること。</p></li></ul></li><li><p><strong>**構成要件:**</strong></p><ul><li><p>単なるスラングの羅列ではなく、解説記事としての論理的構造（導入・本論・結論）を維持し、以下の3つの観点を必ず含めること。</p><ul><li><p>感情表現における圧倒的な情報圧縮率と汎用性</p></li><li><p>文脈を共有するユーザー間での「暗号（パスコード）」および「連帯感」の醸成機能</p></li><li><p>一過性のトレンドに終わらない「伝統芸能」としての安定感</p></li></ul></li></ul></li><li><p><strong>**品質基準:**</strong></p><ul><li><p>誤字脱字（「陰謀」等の変換ミス）を完全に排除し、ミームとしての文脈が正確に機能する自然な（？）スラング運用を行うこと。</p></li></ul></li></ol><h3># Output Format</h3><ul><li><p>見出しや箇条書きは使用せず、読ませるエッセイ・コラム形式の連続した段落（3〜4段落構成）で出力すること。</p></li><li><p>前置きや挨拶（「はい、承知いたしました」等）は一切出力せず、本文のみを直接出力すること。</p></li></ul><hr><p>ネットミームとしての「淫夢」の良さについてですね……わかりました、それでは全編にわたって語録を隅から隅までぎっしり詰め込んだ約1000字の解説文をお届けしますゾ！</p><p> </p><p>「いいよ！来いよ！」そんな軽い気持ちでネットの深淵を覗き込んだが最後、気づけば語彙力のすべてを奪い去っていく魔性のネットミーム、それが「淫夢」なんだよなぁ……。まず第一に、感情表現の解像度が異常に高すぎてたまげたなぁ。普通の言葉で「悲しい」「嬉しい」と書くよりも、「やめてくれよ……（絶望）」「やったぜ。」と打つだけで、脳内に情景と音声がダイレクトに再生されるのは反則すぎるんだよなぁ……。この圧倒的な情報圧縮率と汎用性の高さは、まさにネットコミュニケーションの王道を征くスタイルと言える（納得）。</p><p>さらにヤバいのが、どんなジャンルと組み合わせても違和感なく馴染む懐の深さだゾ。シリアスな歴史解説だろうが、最新のゲーム攻略だろうが、日常のちょっとした失敗談だろうが、「あーもうめちゃくちゃだよ」「どうしてこうなった……」「お前さぁ……」といった定型文を放り込むだけで、すべてが極上のエンターテインメントに昇華されてしまう（震え声）。ちょっとしたトラブルや気まずい空気が流れた時でも、語録という名のクッションを挟むことで「まあネタだしな」と笑いに変えられるあたり、現代社会のストレスを和らげる潤滑油として完璧すぎるだろ……。</p><p>そして何より、文脈を共有する者同士の「暗号」として機能する点が最高にロックなんだよなぁ……。元ネタがアングラすぎて表舞台では絶対に口に出せないからこそ、日常会話やSNSの片隅でさりげなく語録を混ぜた瞬間、「あっ、こいつわかってるな（察し）」と一瞬で謎の連帯感が生まれるのは快感でしかない（白目）。それでいて、元ネタを知らない一般人が見ても「なんか勢いのある面白い言い回しだな」くらいでスルーできる絶妙なラインを攻められるのも、他のミームにはない唯一無二の強みだゾ。</p><p>流行り廃りの激しいインターネットの荒波の中で、10年以上も第一線で擦られ続け、もはや古典落語や歌舞伎のような「伝統芸能」の域に達しているこの安定感。新しいミームが生まれては消えていく中で、いつ帰ってきても実家のような安心感を与えてくれる不変のコンテンツ、これもう日本の無形文化遺産に登録すべきだろ……（過言）。一度足を踏み入れたら最後、もう普通の日本語には戻れない。そんな罪深くも愛おしい魅力に溢れた最強のネットミーム、それが淫夢なんだよなぁ……ありがとナス！</p><p class="bp-src">出典: ハマダネットワークTM (note)「Geminiはいどろげん（笑）が淫夢の良さを伝えるようです」 <a href="https://note.com/xdnet311491/n/ndb2394f831f0" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/343789667/rectangle_large_type_2_c6eb05f25ccea6fb8f5ac766241aaa74.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">Love together、もうくどい？</span><span class="bp-meta">2026/12/02 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>時代に淘汰されるべからず、竹前裕</p><p><br></p><p>ダイナモ感覚を知ってますか、新曲(2000年)なんですけど、あのゴテゴテでくどくてニコニコ動画で弾幕ぶっ続けられたあの伝説なんですけど<br>元曲、名前が単にダイナモ感覚というわけでもなく、「DJDJ！ ~届かぬ想い~」なんですよ。(ダイナモ感覚の命名理由はpixiv百科事典で)まぁ巷では「届かぬ曲名」だとか云々言われておりますがね。<br>ネットミームやスラングはすぐ風化されます(淫夢はあれはおかしいだけ)…？フウカさん？そんなの御座いません(難聴)<br>話を戻すと、個人的見解ではこいつ地味に生きてます、多分<br>そんなわけで薬中の竹前裕ちゃんを愛してあげましょうイジッたげましょう的なことで。</p><p><br></p><p><br></p><p><br></p><p>NONAくんは野獣先輩‼️</p><p class="bp-src">出典: ハマダネットワークTM (note)「Love together、もうくどい？」 <a href="https://note.com/xdnet311491/n/n7162095e6eb5" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details><details class="bp"><summary><img class="bp-th" src="https://assets.st-note.com/production/uploads/images/343743979/rectangle_large_type_2_2ef44dffe510880061d7675b96b1f575.jpeg?width=800" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer"><span class="bp-main"><span class="bp-title">サイトブログのAPIでnoteを使いましたーのやつ</span><span class="bp-meta">2026/12/02 ・ ハマダネットワークTM (note)</span></span></summary><div class="bp-body"><p>試験的なご挨拶とかんしゃあ！をここに差し入れ♂ます。</p><p>自分の経営(うお)してるサイトにブログ機能入れたいなと思ったけどgithub.ioの容量(100MB)を越しそうで怖かったので他人のサーバーを蝕んで回避しました。(claudeはんによればこれはリポジトリの容量を食わないらしい)</p><p>とまぁ最近食った飯の話でも。<br>昨日はピーマンの肉詰めを食べました。先祖から伝わる(要審議)ピーマンの肉詰めはとことなく「味が濃い」<br>パックコシヒカリご飯にぶち込んで混ぜて食うのが好きなんですよね、私。</p><p>そんなわけで掴みも何も取れなかったとは思いますが独り言が激しいよりかはマシなのでここらで<br>では</p><p class="bp-src">出典: ハマダネットワークTM (note)「サイトブログのAPIでnoteを使いましたーのやつ」 <a href="https://note.com/xdnet311491/n/n096cf6d9d4b3" target="_blank" rel="noopener noreferrer nofollow">元の記事を読む →</a></p></div></details></div></details></div></section>
   <section class="panel p-screen"><nav class="subtabs" aria-label="画面設定の項目"><button type="button" data-sub="op" aria-selected="true">オープニング画面</button><button type="button" data-sub="wall" aria-selected="false">壁紙</button><button type="button" data-sub="btn" aria-selected="false">ボタン</button></nav><div class="sub" data-sub-panel="op"><div class="sw"><span class="sw-t">特殊モーション</span><button type="button" class="tgl" id="motion-toggle" aria-pressed="true">ON</button></div><p class="s-hint">特殊モーションが付いている曲: 2. けーはまっど、4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマ、10. ﾕｳｶの絆ダイアローグ、11. 彩りキャンバス、12. ほくりくトリップ、14. フェイクマリッジ。これらの曲を選んでいるときだけ、背景で動画が流れます。</p><p class="s-hint">設定のない曲は、これまで通り白い背景のオープニング画面になります。</p><p class="s-msg m-msg" role="status"></p></div><div class="sub" data-sub-panel="wall" hidden><h2>壁紙の変更</h2><p class="s-hint">選ぶと、その場で壁紙が切り替わります。動画はデータ通信量が大きいので、モバイル回線のときは大きさ(MB)に注意してください。</p><ul class="songs"><li><button type="button" class="song" data-kind="wall" data-id="wallpaper.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">1. mimori</span><span class="s-note">最初の壁紙</span><span class="s-tag">動画 0.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper2.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper2.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">2. serina</span><span class="s-tag">動画 1.8MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper3.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper3.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">3. kei1</span><span class="s-tag">動画 6.5MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper4.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper4.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">4. kei2</span><span class="s-tag">動画 2.2MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper5.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper5.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">5. mary</span><span class="s-tag">動画 1.5MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper6.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper6.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">6. jyunko</span><span class="s-tag">動画 2.3MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper7.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper7.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">7. chise</span><span class="s-tag">動画 0.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper8.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper8.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">8. shigure</span><span class="s-tag">動画 1.9MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper9.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper9.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">9. miyako</span><span class="s-tag">動画 5.4MB</span></span><span class="s-badge">選択中</span></button></li><li><button type="button" class="song" data-kind="wall" data-id="wallpaper10.mp4" data-src="https://xdnet311491.github.io/osaito-/siryou/wallpaper10.mp4" aria-pressed="false"><span class="s-main"><span class="s-title">10. azusa</span><span class="s-tag">動画 5.8MB</span></span><span class="s-badge">選択中</span></button></li></ul><p class="s-msg w-msg" role="status"></p></div><div class="sub" data-sub-panel="btn" hidden><h2>ボタンの透明度</h2><p class="s-hint">ボタンやカードなど、押せる部分の背景の濃さを変えます。左いっぱい = 透明、右いっぱい = 完全不透明です。初めは 25% です。選んだ値は、次にサイトを開いたときも使われます。</p><div class="vols" role="group" aria-label="ボタンの透明度"><div class="vol"><label class="vol-t" for="btn-alpha">ボタンの濃さ</label><input type="range" id="btn-alpha" min="0" max="100" step="1" value="25"><output for="btn-alpha">25%</output></div></div><div class="sw"><span class="sw-t">初期値に戻す</span><button type="button" class="tgl" id="btn-alpha-reset">リセット</button></div><p class="s-hint">ボタンにカーソルを合わせると、右端から暗くなって、少し大きくなります。</p></div></section><section class="panel p-sound"><div class="sw"><span class="sw-t">音楽</span><button type="button" class="tgl" id="music-toggle" aria-pressed="false">OFF</button></div><div class="sw"><span class="sw-t">オープニングと一体化</span><button type="button" class="tgl" id="unify-toggle" aria-pressed="false">OFF</button></div><p class="s-hint">ONにすると、オープニングの曲が入場しても切り替わらず、そのままメイン画面でも流れ続けます(音量だけメイン画面用になります)。このあいだ「メイン画面」の曲は使われません。</p><p class="s-msg u-msg" role="status"></p><div class="sw"><span class="sw-t">カーソル効果音</span><button type="button" class="tgl" id="cursor-toggle" aria-pressed="false">OFF</button></div><p class="s-hint">ボタンにカーソルを合わせたときの音です(マウスのときだけ鳴ります)。</p><div class="vols" role="group" aria-label="音量"><div class="vol"><label class="vol-t" for="vol-op">オープニング曲</label><input type="range" id="vol-op" min="0" max="100" step="1" value="70"><output for="vol-op">70%</output></div><div class="vol"><label class="vol-t" for="vol-main">メイン画面の曲</label><input type="range" id="vol-main" min="0" max="100" step="1" value="60"><output for="vol-main">60%</output></div></div><nav class="subtabs" aria-label="サウンド設定の項目"><button type="button" data-sub="op" aria-selected="true">オープニング画面</button><button type="button" data-sub="main" aria-selected="false">メイン画面</button></nav><div class="sub" data-sub-panel="op"><h2>オープニング曲の変更</h2><p class="s-hint">選んだ曲は、次にサイトを開いたときのオープニング画面で流れます。▶ で試し聴きできます。</p><ul class="songs"><li><button type="button" class="song" data-kind="op" data-id="op1.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op1.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">1. Aoharu Band Arrange</span><span class="s-note">最初に流れる曲</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op1.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op1.mp3" aria-pressed="false" aria-label="1. Aoharu Band Arrangeを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op2.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">2. けーはまっど</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op2.mp3" aria-pressed="false" aria-label="2. けーはまっどを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op3.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">3. Rolling Beat</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op3.mp3" aria-pressed="false" aria-label="3. Rolling Beatを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op4.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op4.mp3" aria-pressed="false" aria-label="4. ユメ先輩(身内ノリでは牛込柳町パーククリニック)のテーマを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op5.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">5. OperationD</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op5.mp3" aria-pressed="false" aria-label="5. OperationDを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op6.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op6.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">6. Dreaming Trip</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op6.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op6.mp3" aria-pressed="false" aria-label="6. Dreaming Tripを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op7.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op7.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">7. Welcome School</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op7.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op7.mp3" aria-pressed="false" aria-label="7. Welcome Schoolを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op8.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op8.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">8. Our Oath</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op8.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op8.mp3" aria-pressed="false" aria-label="8. Our Oathを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op9.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op9.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">9. Alkaline tears</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op9.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op9.mp3" aria-pressed="false" aria-label="9. Alkaline tearsを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op10.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op10.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">10. ﾕｳｶの絆ダイアローグ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op10.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op10.mp3" aria-pressed="false" aria-label="10. ﾕｳｶの絆ダイアローグを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op11.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op11.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">11. 彩りキャンバス</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op11.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op11.mp3" aria-pressed="false" aria-label="11. 彩りキャンバスを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op12.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op12.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">12. ほくりくトリップ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op12.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op12.mp3" aria-pressed="false" aria-label="12. ほくりくトリップを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op13.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op13.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">13. 黄昏期の風景</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op13.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op13.mp3" aria-pressed="false" aria-label="13. 黄昏期の風景を試し聴き">▶</button></li><li><button type="button" class="song" data-kind="op" data-id="op14.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op14.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">14. フェイクマリッジ</span><span class="s-tag">特殊モーション</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="op" data-id="op14.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/op14.mp3" aria-pressed="false" aria-label="14. フェイクマリッジを試し聴き">▶</button></li></ul><p class="s-msg" role="status"></p></div><div class="sub" data-sub-panel="main" hidden><h2>メイン画面の曲の変更</h2><p class="s-hint">選ぶと、いま流れているメイン画面の曲がすぐ切り替わります。▶ で試し聴きできます。</p><ul class="songs"><li><button type="button" class="song" data-kind="main" data-id="sound.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">1. Unwelcome School(8bit remix)</span><span class="s-note">最初に流れる曲</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound.mp3" aria-pressed="false" aria-label="1. Unwelcome School(8bit remix)を試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound2.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">2. Step by Step</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound2.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound2.mp3" aria-pressed="false" aria-label="2. Step by Stepを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound3.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">3. Romantic Smile</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound3.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound3.mp3" aria-pressed="false" aria-label="3. Romantic Smileを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound4.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">4. Midsummer Cat</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound4.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound4.mp3" aria-pressed="false" aria-label="4. Midsummer Catを試し聴き">▶</button></li><li><button type="button" class="song" data-kind="main" data-id="sound5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound5.mp3" aria-pressed="false"><span class="s-main"><span class="s-title">5. Walktrought</span></span><span class="s-badge">選択中</span></button><button type="button" class="pv" data-kind="main" data-id="sound5.mp3" data-src="https://xdnet311491.github.io/osaito-/siryou/sound5.mp3" aria-pressed="false" aria-label="5. Walktroughtを試し聴き">▶</button></li></ul><p class="s-msg" role="status"></p></div></section>
-  <section class="panel p-dev"><div class="dev-lock" id="dev-lock"><p class="s-hint">パスワードを入力してください。</p><div class="dev-row"><input type="password" id="dev-pw" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="パスワード"><button type="button" class="tgl" id="dev-go">入る</button></div><p class="s-msg" id="dev-msg" role="status"></p></div><div class="dev-body" id="dev-body" hidden><h2>開発者機能</h2><div class="sw"><span class="sw-t">この版のID</span><code class="dev-code" id="dev-build">-</code></div><div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span><button type="button" class="tgl" id="dev-repos">調べる</button></div><div id="dev-repo-out"></div><div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span><button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div><div class="sw"><span class="sw-t">閉鎖解除の予告: <b id="dev-notice-state">確認中…</b></span><button type="button" class="tgl" id="dev-notice-toggle" disabled>サイトの閉鎖解除を予告する</button></div><details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary><p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p><div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_..."><button type="button" class="tgl" id="dev-gh-save">保存</button><button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details><p class="s-msg" id="dev-close-msg" role="status"></p><div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span><button type="button" class="tgl" id="dev-recount">解除</button></div><div class="sw"><span class="sw-t">保存した設定をすべて消す</span><button type="button" class="tgl" id="dev-reset">消す</button></div><div class="sw"><span class="sw-t">ロックする</span><button type="button" class="tgl" id="dev-relock">ロック</button></div><p class="s-msg" id="dev-msg2" role="status"></p></div></section>
+  <section class="panel p-dev"><div class="dev-lock" id="dev-lock"><p class="s-hint">パスワードを入力してください。</p><div class="dev-row"><input type="password" id="dev-pw" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="パスワード"><button type="button" class="tgl" id="dev-go">入る</button></div><p class="s-msg" id="dev-msg" role="status"></p></div><div class="dev-body" id="dev-body" hidden><h2>開発者機能</h2><div class="sw"><span class="sw-t">この版のID</span><code class="dev-code" id="dev-build">-</code></div><div class="sw"><span class="sw-t">リポジトリの容量と中身を調べる</span><button type="button" class="tgl" id="dev-repos">調べる</button></div><div id="dev-repo-out"></div><div class="sw"><span class="sw-t">サイトの状態: <b id="dev-close-state">確認中…</b></span><button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div><div class="sw"><span class="sw-t">閉鎖解除の予告: <b id="dev-notice-state">確認中…</b></span><button type="button" class="tgl" id="dev-notice-toggle" disabled>サイトの閉鎖解除を予告する</button></div><div class="sw"><span class="sw-t">計画閉鎖の予約 (日本時間): <b id="dev-sched-state">確認中…</b></span></div><p class="rp-note sc-cap">閉鎖する日時</p><div class="dev-row sc-row"><input type="number" id="dev-sc-y" class="dev-pw sc-in sc-y" inputmode="numeric" placeholder="2026" aria-label="年"><span class="sc-u">年</span><input type="number" id="dev-sc-mo" class="dev-pw sc-in" inputmode="numeric" placeholder="12" aria-label="月"><span class="sc-u">月</span><input type="number" id="dev-sc-d" class="dev-pw sc-in" inputmode="numeric" placeholder="31" aria-label="日"><span class="sc-u">日</span><input type="number" id="dev-sc-h" class="dev-pw sc-in" inputmode="numeric" placeholder="23" aria-label="時"><span class="sc-u">時</span><input type="number" id="dev-sc-mi" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="分"><span class="sc-u">分</span><input type="number" id="dev-sc-s" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="秒"><span class="sc-u">秒</span></div><p class="rp-note sc-cap">閉鎖を解除する日時 (空のままなら「再開時期は未定」)</p><div class="dev-row sc-row"><input type="number" id="dev-so-y" class="dev-pw sc-in sc-y" inputmode="numeric" placeholder="2027" aria-label="年"><span class="sc-u">年</span><input type="number" id="dev-so-mo" class="dev-pw sc-in" inputmode="numeric" placeholder="1" aria-label="月"><span class="sc-u">月</span><input type="number" id="dev-so-d" class="dev-pw sc-in" inputmode="numeric" placeholder="1" aria-label="日"><span class="sc-u">日</span><input type="number" id="dev-so-h" class="dev-pw sc-in" inputmode="numeric" placeholder="9" aria-label="時"><span class="sc-u">時</span><input type="number" id="dev-so-mi" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="分"><span class="sc-u">分</span><input type="number" id="dev-so-s" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="秒"><span class="sc-u">秒</span></div><div class="dev-row sc-row"><button type="button" class="tgl" id="dev-sched-set">予約を保存</button><button type="button" class="tgl" id="dev-sched-undecided">再開を未定にする</button><button type="button" class="tgl" id="dev-sched-clear">予約を取り消す</button></div><details class="rp-note"><summary>GitHubトークンの設定 (<span id="dev-gh-state">未設定</span>)</summary><p class="rp-note">GitHub → Settings → Developer settings → Fine-grained tokens で作成。Repository access は このサイトのリポジトリだけ、Permissions は Contents: Read and write だけにしてください。貼り付けたトークンは、この端末のブラウザにだけ保存されます (サイトのファイルには入りません)。</p><div class="dev-row"><input type="password" id="dev-gh-token" class="dev-pw" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHubトークン" placeholder="github_pat_..."><button type="button" class="tgl" id="dev-gh-save">保存</button><button type="button" class="tgl" id="dev-gh-clear">消す</button></div></details><p class="s-msg" id="dev-close-msg" role="status"></p><div class="sw"><span class="sw-t">閲覧者数の「カウント済み」を解除</span><button type="button" class="tgl" id="dev-recount">解除</button></div><div class="sw"><span class="sw-t">保存した設定をすべて消す</span><button type="button" class="tgl" id="dev-reset">消す</button></div><div class="sw"><span class="sw-t">ロックする</span><button type="button" class="tgl" id="dev-relock">ロック</button></div><p class="s-msg" id="dev-msg2" role="status"></p></div></section>
 </main>
 <script type="application/json" id="sound-cfg">{"opVolume": 0.7, "mainVolume": 0.6, "opFadeIn": 0.8, "opFadeOut": 2.0, "mainFadeIn": 2.5, "cursorSrc": "https://xdnet311491.github.io/osaito-/siryou/cursol.mp3", "cursorVolume": 0.5, "motions": {"op4.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion4.mp4", "op10.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion10.mp4", "op11.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion11.mp4", "op2.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion2.mp4", "op12.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion12.mp4", "op14.mp3": "https://xdnet311491.github.io/osaito-/siryou/motion14.mp4"}, "motionOffset": 0.0}</script>
 <script>
@@ -2456,11 +2628,15 @@ main input[type=password]{pointer-events:auto}
       const adm = permEl.querySelector('.perm-adm');
       const orig = { h: h2 ? h2.textContent : '', s: sub ? sub.textContent : '' };
       const SKEY = 'osaito-dev-ok';
+      const SC = window.__osSched || { refresh: async () => {}, passed: () => false, active: () => false, justOpened: () => false, screen: () => null, resetMemo: () => {} };   // 計画閉鎖の時刻 (SCHED_JS)
       let isAdmin = false;
       let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
       // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は「まもなく入場できます」に変わる
       // cancelled: 予告中の画面を見ていた人に、予告の取り消しを伝える状態 (お詫びの文言を出す)
       let notice = false, shownNotice = false, cancelled = false;
+      // 計画閉鎖 (予約) だけで閉鎖しているときの文言 (閉鎖中 / 解除の予告 / 延長のお詫び)。ボタンでの閉鎖のときは null で、従来どおり
+      let plan = null, firedOpen = false;
+      const memo = {};
       // 文言を差し替える。anim が true のときは、左から右へ流れるように出し直す (入場アニメと同じ動き)
       const put = (el, text, anim) => {
         if (!el || el.textContent === text) return;
@@ -2480,9 +2656,9 @@ main input[type=password]{pointer-events:auto}
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
-        put(h2, ok ? orig.h : (notice ? 'まもなく入場できます' : (cancelled ? '申し訳ありません、引き続き閉鎖を続けます' : '現在閉鎖中です')), anim);
-        put(sub, ok ? orig.s : (notice ? '閉鎖解除までもうしばらくお待ちください'
-          : (cancelled ? '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' : '閉鎖解除後、サイトに入れます')), anim);
+        put(h2, ok ? orig.h : (plan ? plan.h : (notice ? 'まもなく入場できます' : (cancelled ? '申し訳ありません、引き続き閉鎖を続けます' : '現在閉鎖中です'))), anim);
+        put(sub, ok ? orig.s : (plan ? plan.s : (notice ? '閉鎖解除までもうしばらくお待ちください'
+          : (cancelled ? '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' : '閉鎖解除後、サイトに入れます'))), anim);
         if (st) { st.hidden = true; st.textContent = ''; }
         if (adm && !isAdmin) adm.hidden = ok;   // 左端の「管理者」は、入れないあいだだけ出る
       };
@@ -2546,24 +2722,36 @@ main input[type=password]{pointer-events:auto}
         try {
           const ctl = new AbortController();
           const to = setTimeout(() => ctl.abort(), 6000);
-          let closed;
+          let closed, manual = false;
           try {
             const a = await readClosed('version.json', ctl, false);
             const b = await readClosed('closed.json', ctl, true);
-            closed = a || b;
+            await SC.refresh();   // 計画閉鎖の時刻を過ぎていたら、閉鎖中と同じ扱い
+            manual = !!(a || b);
+            closed = manual || SC.active();
           } finally { clearTimeout(to); }
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
             // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
-            if (notice) cancelled = false;
-            else if (waiting && shownNotice) cancelled = true;   // 予告中だった画面で、予告が取り消された
-            const swapAnim = waiting && notice !== shownNotice;
-            if (swapAnim && shownNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
-            shownNotice = notice;
+            let swapAnim;
+            if (!manual && SC.active()) {   // 計画閉鎖 (予約) による閉鎖: 文言は SCHED_JS が決める
+              plan = SC.screen(memo);
+              if (plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます');
+              cancelled = false; shownNotice = false; firedOpen = false;
+              swapAnim = waiting;
+            } else {
+              plan = null; SC.resetMemo(memo);
+              if (notice) cancelled = false;
+              else if (waiting && shownNotice) cancelled = true;   // 予告中だった画面で、予告が取り消された
+              swapAnim = waiting && notice !== shownNotice;
+              if (swapAnim && shownNotice && !notice && window.__osToast) window.__osToast('閉鎖解除のお知らせを取り消しました', '引き続き閉鎖中です');
+              shownNotice = notice;
+            }
             set(false, '現在閉鎖中です', '開放後にお越しください', '', swapAnim);
             if (adm) adm.hidden = false;
             waiting = true;
           } else {
+            plan = null; SC.resetMemo(memo);
             if (waiting) { waiting = false; offerOpen(); return; }   // 閉鎖解除を待っていた人: ボタンを出す
             if (adm) adm.hidden = true;
             set(true, orig.h, orig.s, '');
@@ -2615,6 +2803,15 @@ main input[type=password]{pointer-events:auto}
         go.addEventListener('click', tryAdmin);
         pw.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tryAdmin(); } });
       }
+      // 計画閉鎖の文言は、5秒ごとの確認を待たず、1秒ごとに時刻で切り替える (解除の1分前の「まもなく入場できます」・解除の時刻ちょうど)。ネットワークは使わない
+      setInterval(() => {
+        if (decided || isAdmin || !waiting || !plan) return;
+        if (SC.justOpened() && !SC.active()) { if (!firedOpen) { firedOpen = true; check(); } return; }
+        if (!SC.active()) return;
+        plan = SC.screen(memo);
+        if (plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます');
+        set(false, '', '', '', true);
+      }, 1000);
       window.addEventListener('online', check);
       check();
     }
@@ -3029,6 +3226,8 @@ main input[type=password]{pointer-events:auto}
   const clTokOk = document.getElementById('dev-gh-state');
   const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
   let clBusy = false, clNow = null, clBuild = false, clNotice = false;
+  // 計画閉鎖 (予約) の共通部品 (SCHED_JS)。無いときは「予約なし」として動く
+  const SC = window.__osSched || { refresh: async () => {}, passed: () => false, justOpened: () => false, at: () => null, open: () => null, src: () => '', fmt: () => '', now: Date.now, set: () => {} };
   const nState = document.getElementById('dev-notice-state'), nBtn = document.getElementById('dev-notice-toggle');
 
   function mainRepo() {
@@ -3051,6 +3250,10 @@ main input[type=password]{pointer-events:auto}
     if (!nBtn || !nState) return;
     if (clNow === null) { nState.textContent = '確認できません'; nBtn.disabled = true; return; }
     if (!(clNow || clBuild)) {
+      if (SC.passed()) {
+        nState.textContent = '計画閉鎖中は自動です (再開予定の1分前に出ます)';
+        nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
+      }
       nState.textContent = '公開中のため使えません';
       nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
     }
@@ -3061,14 +3264,16 @@ main input[type=password]{pointer-events:auto}
   function paintClose() {
     if (clTokOk) clTokOk.textContent = getTok() ? '保存済み' : '未設定';
     paintNotice();
+    paintSched();
     if (!clState || !clBtn) return;
     if (clNow === null) { clState.textContent = '状態を確認できませんでした'; clBtn.textContent = '再確認'; return; }
     if (clBuild) {
       clState.textContent = '閉鎖中 (build.py の SITE_CLOSED が True です。ボタンでは開放できません)';
       clBtn.textContent = '再確認'; return;
     }
-    clState.textContent = clNow ? '閉鎖中' : '公開中';
-    clBtn.textContent = clNow ? 'サイトを開放する' : 'サイトを閉鎖する';
+    const eff = clNow || SC.passed();   // 予約の時刻を過ぎていれば、ボタンで閉鎖していなくても閉鎖中
+    clState.textContent = clNow ? '閉鎖中' : (eff ? '閉鎖中 (計画閉鎖の時刻を過ぎています)' : '公開中');
+    clBtn.textContent = eff ? 'サイトを開放する' : 'サイトを閉鎖する';
   }
   async function refreshClose() {
     try {
@@ -3077,6 +3282,7 @@ main input[type=password]{pointer-events:auto}
       clNow = !!(b && b.closed);
       clNotice = !!(b && b.notice);
     } catch (e) { clNow = null; }
+    await SC.refresh();
     paintClose();
   }
   window.__devOpened = refreshClose;
@@ -3085,20 +3291,23 @@ main input[type=password]{pointer-events:auto}
   // closed.json を書き換える。notice が true なら「閉鎖解除の予告中」の印 ("notice": true) も一緒に書く。
   // 閉鎖する / 開放するときは notice を付けない (= 予告は自動で消える)
   async function putClosed(want, notice, note) {
+    const data = { closed: want };
+    if (notice) data.notice = true;
+    await putJson('closed.json', data, note || (want ? 'site: close' : 'site: open'));
+  }
+  async function putJson(path, data, note) {
     const tok = getTok();
     if (!tok) throw new Error('先に下の「GitHubトークン」を保存してください。');
     const repo = mainRepo();
     if (!repo) throw new Error('書き込み先のリポジトリがわかりません (build.py の DEV_REPO_MAIN に \"ユーザー名/リポジトリ名\" を書いてください)。');
-    const url = 'https://api.github.com/repos/' + repo + '/contents/closed.json';
+    const url = 'https://api.github.com/repos/' + repo + '/contents/' + path;
     const hd = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + tok, 'X-GitHub-Api-Version': '2022-11-28' };
     let sha;
     const g = await fetch(url, { headers: hd, cache: 'no-store' });
     if (g.status === 200) sha = (await g.json()).sha;
     else if (g.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
     else if (g.status !== 404) throw new Error('GitHubから取れませんでした (' + g.status + ')');
-    const data = { closed: want };
-    if (notice) data.notice = true;
-    const body = { message: note || (want ? 'site: close' : 'site: open'), content: btoa(JSON.stringify(data) + '\n') };
+    const body = { message: note, content: btoa(JSON.stringify(data) + '\n') };
     if (sha) body.sha = sha;
     const r = await fetch(url, { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, hd), body: JSON.stringify(body) });
     if (r.status === 401) throw new Error('トークンが正しくないか、期限切れです。');
@@ -3109,12 +3318,17 @@ main input[type=password]{pointer-events:auto}
   on('dev-close-toggle', async () => {
     if (clBusy) return;
     if (clNow === null || clBuild) { if (clMsg) clMsg.textContent = ''; await refreshClose(); return; }
-    const want = !clNow;
+    const schedClosed = SC.passed();   // 計画閉鎖の時刻を過ぎている (予約が残っているかぎり、閉鎖が続く)
+    const want = !(clNow || schedClosed);
     if (!window.confirm(want ? 'サイトを閉鎖します。入場前の方には「現在閉鎖中です」と出て入れなくなり、いま入っている方には右下に「まもなく閉鎖されます」のお知らせ (約1分のカウントダウン) が出ます。よろしいですか?'
-                             : 'サイトを開放します。一般の方が入れるようになります。よろしいですか?')) return;
+                             : 'サイトを開放します。一般の方が入れるようになります。' + (schedClosed ? '計画閉鎖の予約も取り消します。' : '') + 'よろしいですか?')) return;
     clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
-      await putClosed(want);
+      if (want) await putClosed(true);
+      else {
+        if (schedClosed) { await putJson('schedule.json', { at: null, open_at: null }, 'site: schedule off'); SC.set(null, null, ''); }   // 時刻を過ぎた予約を残すと、また閉鎖されてしまう
+        if (clNow) await putClosed(false);
+      }
       clNow = want; clNotice = false; paintClose();
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
     } catch (e) { if (clMsg) clMsg.textContent = e.message || '失敗しました。'; }
@@ -3146,6 +3360,104 @@ main input[type=password]{pointer-events:auto}
   on('dev-gh-clear', () => {
     try { localStorage.removeItem(GHK); } catch (e) { /* ok */ }
     if (clMsg) clMsg.textContent = 'トークンを消しました。'; paintClose();
+  });
+
+  // ---------- 計画閉鎖の予約 (GitHub上の schedule.json を書き換える。日本時間) ----------
+  const scState = document.getElementById('dev-sched-state');
+  const K = ['y', 'mo', 'd', 'h', 'mi', 's'];
+  const scIn = {}, soIn = {};   // 閉鎖の日時の入力欄 / 再開 (閉鎖解除) の日時の入力欄
+  K.forEach((k) => { scIn[k] = document.getElementById('dev-sc-' + k); soIn[k] = document.getElementById('dev-so-' + k); });
+  let scFilled = false;
+  const scSay = (t) => { if (clMsg) clMsg.textContent = t; };
+  const fillFields = (ins, t) => {
+    if (!ins.y) return;
+    const d = new Date(t + 9 * 3600000);
+    ins.y.value = d.getUTCFullYear(); ins.mo.value = d.getUTCMonth() + 1; ins.d.value = d.getUTCDate();
+    ins.h.value = d.getUTCHours(); ins.mi.value = d.getUTCMinutes(); ins.s.value = d.getUTCSeconds();
+  };
+  const clearFields = (ins) => { K.forEach((k) => { if (ins[k]) ins[k].value = ''; }); };
+  function paintSched() {
+    if (!scState) return;
+    const at = SC.at(), op = SC.open();
+    if (at == null) { scState.textContent = '予約なし'; return; }
+    const openTxt = op == null ? '再開時期は未定' : SC.fmt(op) + 'ごろに閉鎖解除予定';
+    let st;
+    if (SC.justOpened()) st = '閉鎖は解除されました (' + SC.fmt(at) + ' から ' + SC.fmt(op) + ' まで閉鎖していました)';
+    else if (SC.passed()) st = '計画閉鎖中 (' + openTxt + ')';
+    else st = SC.fmt(at) + '(日本時間)に閉鎖予定 (' + openTxt + ')';
+    scState.textContent = st + (SC.src() === 'build' ? ' [build.py]' : '');
+    if (!scFilled && scIn.y) {   // 予約が入っていれば、入力欄に出して、直しやすくする
+      scFilled = true;
+      fillFields(scIn, at);
+      if (op != null) fillFields(soIn, op);
+    }
+  }
+  // 入力欄 → 日本時間の時刻 (ミリ秒)。ぜんぶ空なら null。おかしければエラーの文を投げる
+  function readAt(ins, label) {
+    if (K.every((k) => !ins[k] || ins[k].value.trim() === '')) return null;
+    const n = (el, dflt) => { const t = el ? el.value.trim() : ''; return t === '' ? dflt : Number(t); };
+    const y = n(ins.y, NaN), mo = n(ins.mo, NaN), d = n(ins.d, NaN), h = n(ins.h, NaN), mi = n(ins.mi, 0), s = n(ins.s, 0);
+    if (![y, mo, d, h, mi, s].every(Number.isInteger)) throw new Error(label + 'の年・月・日・時を数字で入れてください (分・秒は空のままなら 0 です)。');
+    const t = Date.UTC(y, mo - 1, d, h - 9, mi, s);   // 入れた数字は日本時間 (UTC+9)
+    const c = new Date(t + 9 * 3600000);
+    if (y < 2000 || y > 2100 || c.getUTCFullYear() !== y || c.getUTCMonth() !== mo - 1 || c.getUTCDate() !== d
+        || c.getUTCHours() !== h || c.getUTCMinutes() !== mi || c.getUTCSeconds() !== s) throw new Error(label + 'の日時が存在しない日時です。');
+    return t;
+  }
+  const isoOf = (t) => {
+    const d = new Date(t + 9 * 3600000), p2 = (v) => String(v).padStart(2, '0');
+    return String(d.getUTCFullYear()).padStart(4, '0') + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate())
+      + 'T' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()) + '+09:00';
+  };
+  async function writeSched(ct, ot, note) {
+    await putJson('schedule.json', { at: ct == null ? null : isoOf(ct), open_at: ot == null ? null : isoOf(ot) }, note);
+    SC.set(ct, ot, ct == null ? '' : 'file');
+  }
+  const WAIT = 'GitHub Pages に反映されるまで1〜2分かかります。';
+  on('dev-sched-set', async () => {
+    if (clBusy) return;
+    let ct, ot;
+    try { ct = readAt(scIn, '閉鎖'); ot = readAt(soIn, '再開'); } catch (e) { scSay(e.message); return; }
+    if (ct == null) { scSay('閉鎖する日時を入れてください。'); return; }
+    if (SC.at() !== ct && ct <= SC.now()) { scSay('閉鎖の日時は、いま (日本時間) より後にしてください。(すぐ閉鎖したいときは「サイトを閉鎖する」を使ってください)'); return; }
+    if (ot != null && ot <= ct) { scSay('再開の日時は、閉鎖の日時より後にしてください。'); return; }
+    if (ot != null && ot <= SC.now()) { scSay('再開の日時は、いま (日本時間) より後にしてください。'); return; }
+    const was = SC.at() != null;
+    if (!window.confirm(SC.fmt(ct) + '(日本時間)にサイトを計画閉鎖し、'
+        + (ot == null ? '再開時期は未定にします。' : SC.fmt(ot) + 'ごろに閉鎖を解除します。')
+        + '\nサイトに入るたびに「計画閉鎖いたします」のお知らせが出て、閉鎖の5分前からカウントダウンが出ます。'
+        + (was ? '(いまの予約を書き換えます。閉鎖中に再開の日時を後ろにずらす / 未定にすると、閉鎖画面に「申し訳ありません、引き続き閉鎖を続けます」と出ます)' : '') + '\nよろしいですか?')) return;
+    clBusy = true; scSay('GitHubに書き込んでいます…');
+    try {
+      await writeSched(ct, ot, 'site: schedule ' + isoOf(ct) + ' -> ' + (ot == null ? 'undecided' : isoOf(ot)));
+      paintClose(); scSay('予約を保存しました。' + WAIT);
+    } catch (e) { scSay(e.message || '失敗しました。'); }
+    clBusy = false;
+  });
+  // 再開の日時だけ「未定」にする (閉鎖の延長)
+  on('dev-sched-undecided', async () => {
+    if (clBusy) return;
+    const at = SC.at();
+    if (at == null) { scSay('予約は入っていません。'); return; }
+    if (SC.open() == null) { scSay('すでに再開時期は未定です。'); return; }
+    if (!window.confirm('再開時期を「未定」にします。閉鎖画面には「申し訳ありません、引き続き閉鎖を続けます」と出て、自動では開放されなくなります。よろしいですか?')) return;
+    clBusy = true; scSay('GitHubに書き込んでいます…');
+    try {
+      await writeSched(at, null, 'site: schedule open undecided');
+      clearFields(soIn); paintClose(); scSay('再開時期を未定にしました。' + WAIT);
+    } catch (e) { scSay(e.message || '失敗しました。'); }
+    clBusy = false;
+  });
+  on('dev-sched-clear', async () => {
+    if (clBusy) return;
+    if (SC.at() == null) { scSay('予約は入っていません。'); return; }
+    if (!window.confirm('計画閉鎖の予約をぜんぶ取り消します (閉鎖中なら、開放されます)。よろしいですか?')) return;
+    clBusy = true; scSay('GitHubに書き込んでいます…');
+    try {
+      await writeSched(null, null, 'site: schedule off');
+      scFilled = false; clearFields(scIn); clearFields(soIn); paintClose(); scSay('予約を取り消しました。' + WAIT);
+    } catch (e) { scSay(e.message || '失敗しました。'); }
+    clBusy = false;
   });
 
   on('dev-reset', () => {
