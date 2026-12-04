@@ -24,6 +24,7 @@
   schedule.json   ← 開発者機能の「計画閉鎖の予約」ボタンが GitHub 上に作る。{"at": "2026-12-31T23:00:00+09:00", "open_at": "2027-01-01T09:00:00+09:00"} (日本時間)
                     "at" の時刻になると自動で閉鎖、"open_at" の時刻になると自動で開放 ("open_at": null は再開時期が未定)。
                     予約があるあいだは、サイトに入るたびに「xxxx年x月x日 x時x分(日本時間)にサイトを計画閉鎖いたします」のお知らせが出る (×印で消せる)。
+                    閉鎖の前に予約が取り消されると、サイトに入っている人の右下に「計画閉鎖の予約を取り消しました」のお知らせが出る (×印で消せる)。
                     {"at": null} は「予約なし」(下の CLOSE_AT / OPEN_AT より優先される)。build.py の CLOSE_AT / OPEN_AT に書いても同じことができる (こちらは build.py を実行して push)
 
 使い方:
@@ -234,7 +235,9 @@ ENABLE_LOADING_GATE = True
 
 # ---------- 「サイトが更新されました」のお知らせ ----------
 # True : ページを開いたままの人に、新しい版が公開されたら「サイトが更新されました」を出す。
+#        閉鎖・計画閉鎖などと同じ、右下の「お知らせ」ポップアップに [再読み込み] ボタンつきで出る (×印で消せる)。
 #        (60秒ごとに version.json を見に行く。JavaScriptが入る)
+#        ※ ENABLE_JS_EFFECT が False のときだけ、従来の下中央の丸いバーで出る
 ENABLE_UPDATE_NOTICE = True
 
 # ---------- 入場(OP)画面 ----------
@@ -699,6 +702,15 @@ UPDATE_JS = r"""
   function show(next) {
     shown = true;
     clearInterval(timer);
+    // ?u= を付けるのは、古いキャッシュを読み直してしまわないようにするため
+    const reload = () => location.replace(location.pathname + '?u=' + next);
+    // 右下の「お知らせ」ポップアップ (CLOSE_JS の window.__osToast) に出す。ほかのお知らせと重ならず、上に積まれる
+    if (window.__osToast) {
+      window.__osToast('サイトが更新されました', '新しい版が公開されました。再読み込みすると反映されます。', 0, true,
+        { id: 'update', action: { label: '再読み込み', onClick: reload } });
+      return;
+    }
+    // お知らせの仕掛けが無いとき (ENABLE_JS_EFFECT = False) の予備: 従来の丸いバー
     const box = document.createElement('div');
     box.className = 'upd';
     box.setAttribute('role', 'status');
@@ -707,8 +719,7 @@ UPDATE_JS = r"""
     const go = document.createElement('button');
     go.type = 'button';
     go.textContent = '再読み込み';
-    // ?u= を付けるのは、古いキャッシュを読み直してしまわないようにするため
-    go.onclick = () => location.replace(location.pathname + '?u=' + next);
+    go.onclick = reload;
     const x = document.createElement('button');
     x.type = 'button';
     x.className = 'x';
@@ -732,8 +743,15 @@ SCHED_JS = r"""
 (() => {
   const COUNT_MS = __SCHED_COUNT__ * 1000;    // 計画閉鎖のカウントダウン (閉鎖の何秒前から)
   const NOTICE_MS = __OPEN_NOTICE__ * 1000;   // 閉鎖解除の予告 (解除の何秒前から)
-  const S = { at: null, open: null, src: '', mClosed: false, mOpen: null, skew: 0, last: 0, inflight: null, hold: 0 };
+  const S = { at: null, open: null, src: '', mClosed: false, mOpen: null, skew: 0, last: 0, inflight: null, hold: 0, cancelNote: false };
+  let seen = false;   // いまの予約を、この人に見せたか (「計画閉鎖いたします」のお知らせ / カウントダウン)
   const parse = (v) => { if (typeof v !== 'string' || !v) return null; const t = Date.parse(v); return isNaN(t) ? null : t; };
+  // 閉鎖の時刻になる前に、見せていた予約が取り消されたかを見張る (取り消されたら cancelNote が立ち、announce() が「取り消しました」のお知らせを出す)
+  const trackCancel = (nextAt) => {
+    const wasFuture = S.at != null && S.at > now();
+    if (nextAt != null) S.cancelNote = false;
+    else if (wasFuture && seen) S.cancelNote = true;
+  };
   async function get(url) {
     const t0 = Date.now();
     const r = await fetch(url + '?t=' + t0, { cache: 'no-store' });
@@ -755,6 +773,7 @@ SCHED_JS = r"""
         at = parse(v.json.close_at); if (at != null) { open = parse(v.json.open_at); src = 'build'; }
       }
       if (at != null && open != null && open <= at) open = null;   // 解除が閉鎖より前なら、未定として扱う
+      trackCancel(at);
       S.at = at; S.open = open; S.src = src; S.last = Date.now();
       // ボタンでの閉鎖 (closed.json)。再開の日時 open_at が入っていれば、その時刻に自動で開放される
       S.mClosed = !!(c.json && c.json.closed); S.mOpen = S.mClosed ? parse(c.json.open_at) : null;
@@ -833,6 +852,13 @@ SCHED_JS = r"""
   // 「xxxx年…にサイトを計画閉鎖いたします」(×印で消せる)。force が true なら、前に出した予約と同じでも出す (入場するたび)
   function announce(force) {
     const at = S.at;
+    if (at == null && S.cancelNote) {   // 閉鎖の前に予約が取り消された: 取り消した旨のお知らせを出す (×印で消せる)
+      if (!entered()) return;           // まだ入場していない人には、入場したときに出す
+      S.cancelNote = false; seen = false; lastShown = null; dismissAnn();
+      if (window.__osToast) annEl = window.__osToast('計画閉鎖の予約を取り消しました',
+        '予定されていた計画閉鎖は中止になりました。引き続きご利用いただけます。', 0, true, { id: 'plan' }) || null;
+      return;
+    }
     if (at == null || at <= now() || closing()) { dismissAnn(); return; }   // もうカウントダウンの時間に入っていれば、そちらのお知らせに任せる
     const key = at + '|' + S.open;
     if (!force && lastShown === key) return;
@@ -840,8 +866,9 @@ SCHED_JS = r"""
     dismissAnn();
     if (!window.__osToast) return;
     const el = window.__osToast(fmt(at) + '(日本時間)にサイトを計画閉鎖いたします',
-      (S.open == null ? '再開時期は未定です。' : fmtShort(S.open) + 'ごろに閉鎖解除をする予定です。') + '閉鎖の' + lead + '前から、右下にカウントダウンが出ます。', 0, true);
+      (S.open == null ? '再開時期は未定です。' : fmtShort(S.open) + 'ごろに閉鎖解除をする予定です。') + '閉鎖の' + lead + '前から、右下にカウントダウンが出ます。', 0, true, { id: 'plan' });
     annEl = el || null;
+    if (el) seen = true;
   }
   const root = document.documentElement;
   const enter = document.getElementById('enter');
@@ -854,10 +881,11 @@ SCHED_JS = r"""
   refresh();
   window.__osSched = {
     refresh, now, active, passed: active, closing, justOpened, manualOpened, fmt, fmtShort, screen, plan, resetMemo, announce,
+    markSeen: () => { seen = true; },
     at: () => S.at, open: () => S.open, src: () => S.src, mopen: () => S.mOpen, countMs: () => COUNT_MS,
     endLocal: () => (S.at == null ? 0 : S.at - S.skew),   // 閉鎖の時刻を、この端末の時計で言うと
     // 開発者機能が書き込んだ直後の仮の値 (GitHub Pages に反映されるまでの約2分は、読み直しで古い値に戻さない)
-    set: (at, open, src) => { S.at = at; S.open = open; S.src = src || ''; S.last = Date.now(); S.hold = Date.now() + 150000; },
+    set: (at, open, src) => { trackCancel(at); S.at = at; S.open = open; S.src = src || ''; S.last = Date.now(); S.hold = Date.now() + 150000; if (S.cancelNote) announce(false); },
     setManual: (closed, open) => { S.mClosed = !!closed; S.mOpen = closed ? open : null; S.last = Date.now(); S.hold = Date.now() + 150000; },
   };
 })();
@@ -881,9 +909,11 @@ CLOSE_CSS = """
   background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f;font-weight:900;letter-spacing:.2em}
 .cls button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 /* 右下に出る「お知らせ」(まもなく閉鎖されます + カウントダウン) */
-.cls-toast{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:max(1rem,env(safe-area-inset-bottom));z-index:320;
+.cls-stack{position:fixed;right:max(1rem,env(safe-area-inset-right));bottom:max(1rem,env(safe-area-inset-bottom));z-index:320;
+  display:flex;flex-direction:column;gap:.6rem;width:min(31rem,calc(100vw - 2rem));pointer-events:none}
+.cls-toast{position:relative;pointer-events:auto;
   display:flex;align-items:center;justify-content:space-between;gap:1.4rem;
-  width:min(31rem,calc(100vw - 2rem));padding:.95rem 1.3rem 1.05rem;overflow:hidden;color:#eef3fa;
+  padding:.95rem 1.3rem 1.05rem;overflow:hidden;color:#eef3fa;
   border:1px solid rgba(255,255,255,.1);border-radius:10px;background:linear-gradient(100deg,rgba(6,7,11,.97),rgba(14,17,26,.95));
   box-shadow:0 10px 34px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.05);
   animation:cls-toast-in .5s cubic-bezier(.22,.8,.3,1) both}
@@ -898,6 +928,9 @@ CLOSE_CSS = """
 .cls-toast small{display:block;margin-top:.25rem;color:#7d8798;font-size:.76rem;line-height:1.5}
 .cls-toast .x{flex:none;align-self:flex-start;appearance:none;border:0;background:none;color:#8fa3bd;font:inherit;font-size:1.4rem;line-height:1;
   padding:.1rem .45rem;margin:-.25rem -.5rem 0 0;cursor:pointer;border-radius:6px}
+.cls-toast .act{flex:none;align-self:center;appearance:none;border:0;border-radius:999px;padding:.4rem .95rem;font:inherit;font-size:.82rem;
+  font-weight:800;letter-spacing:.08em;cursor:pointer;background:linear-gradient(135deg,#7df3ff,#1a8cff);color:#04101f}
+.cls-toast .act:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .cls-toast .x:hover{color:#f4f8ff;background:rgba(255,255,255,.08)}
 .cls-toast .x:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .cls-toast .bar{position:absolute;left:0;bottom:0;width:100%;height:2px;background:linear-gradient(90deg,#5b6b85,#dfe9f7);transform-origin:left}
@@ -952,13 +985,22 @@ CLOSE_JS = r"""
     const rawPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () { try { media.push(this); } catch (e) { /* 何もしない */ } return rawPlay.apply(this, arguments); };
   } catch (e) { /* 何もしない */ }
-  // 短いお知らせを右下に出す (数秒で引っ込む)。ほかの場所 (入場前の閉鎖画面・開発者機能) からも window.__osToast(見出し, 説明) で呼べる
-  window.__osToast = function (title, text, sec, closable) {
+  // 右下のお知らせは、この入れ物の中に下から積まれる (重ならない)
+  const stack = () => {
+    let s = document.querySelector('.cls-stack');
+    if (!s) { s = document.createElement('div'); s.className = 'cls-stack'; document.body.append(s); }
+    return s;
+  };
+  // 短いお知らせを右下に出す (数秒で引っ込む)。ほかの場所 (入場前の閉鎖画面・開発者機能・サイト更新) からも window.__osToast(見出し, 説明) で呼べる
+  //   sec: 自動で消えるまでの秒数 / closable: true なら×印で消すお知らせ (自動では消えない)
+  //   opts: { id: 同じ id のお知らせだけ置き換える (省略は 'info')。 action: { label, onClick } で右にボタンをつける }
+  window.__osToast = function (title, text, sec, closable, opts) {
     try {
-      const old = document.querySelector('.cls-toast.info');
-      if (old) old.remove();
+      const id = (opts && opts.id) || 'info';
+      document.querySelectorAll('.cls-toast.info').forEach((e) => { if (e.getAttribute('data-id') === id) e.remove(); });
       const el = document.createElement('div');
       el.className = 'cls-toast info';
+      el.setAttribute('data-id', id);
       el.setAttribute('role', 'status');
       const l = document.createElement('div'); l.className = 'l';
       const k = document.createElement('span'); k.className = 'k'; k.textContent = 'お知らせ';
@@ -967,13 +1009,19 @@ CLOSE_JS = r"""
       if (text) { const sm = document.createElement('small'); sm.textContent = text; l.append(sm); }
       el.append(l);
       const close = () => { el.classList.add('out'); setTimeout(() => el.remove(), 450); };
+      if (opts && opts.action) {
+        const a = document.createElement('button');
+        a.type = 'button'; a.className = 'act'; a.textContent = opts.action.label;
+        a.onclick = () => { try { opts.action.onClick(); } catch (e) { /* 何もしない */ } };
+        el.append(a);
+      }
       if (closable) {   // ×印で消すお知らせ (自動では消えない)
         const x = document.createElement('button');
         x.type = 'button'; x.className = 'x'; x.setAttribute('aria-label', '閉じる'); x.textContent = '×';
         x.onclick = close;
         el.append(x);
       }
-      document.body.append(el);
+      stack().append(el);
       if (!closable) setTimeout(close, (sec || 5) * 1000);
       return el;
     } catch (e) { /* 出せない環境では何もしない */ }
@@ -1007,8 +1055,9 @@ CLOSE_JS = r"""
   function show(endAt) {
     shown = true;
     const scheduled = endAt != null;   // true = 計画閉鎖のカウントダウン (終わりの時刻が決まっている)
+    if (scheduled && SC.markSeen) SC.markSeen();   // カウントダウンまで見せた予約が取り消されたら、「取り消しました」のお知らせを出すため
     clearInterval(timer);
-    document.querySelectorAll('.cls-toast.info').forEach((e) => e.remove());   // 「計画閉鎖いたします」のお知らせは、カウントダウンに交代
+    document.querySelectorAll('.cls-toast.info').forEach((e) => { if (e.getAttribute('data-id') !== 'update') e.remove(); });   // 「計画閉鎖いたします」などのお知らせは、カウントダウンに交代 (サイト更新のお知らせは残す)
     // 右下の「お知らせ」。ここにカウントダウンを出す (入っている人はそのまま操作できる)
     const toast = document.createElement('div');
     toast.className = 'cls-toast';
@@ -1021,7 +1070,7 @@ CLOSE_JS = r"""
     const lft = document.createElement('div'); lft.className = 'l';
     lft.append(k, t, sm);
     toast.append(lft, n, bar);
-    document.body.append(toast);
+    stack().append(toast);
     const total = scheduled ? SC.countMs() : COUNT_SEC * 1000;   // 計画閉鎖は SCHED_CLOSE_COUNT_SEC (5分前から)
     let end = scheduled ? endAt : Date.now() + total;   // 端末の時計が止まっても (裏タブなど) 残り時間がずれないよう、終わりの時刻で数える
     const fmt = (sec) => Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
@@ -1044,6 +1093,7 @@ CLOSE_JS = r"""
           finish(); dismiss();
           shown = false;
           timer = setInterval(check, 10000);
+          if (SC.announce) SC.announce(false);   // 予約が取り消されていたら「予約を取り消しました」、遠い時刻に変えられていたら新しい予約のお知らせを出す
         }
       } catch (e) { /* つながらないときは、そのままカウントダウンを続ける */ }
     };
@@ -4468,7 +4518,7 @@ DEV_JS = r"""
   on('dev-sched-clear', async () => {
     if (clBusy) return;
     if (SC.at() == null) { scSay('予約は入っていません。'); return; }
-    if (!window.confirm('計画閉鎖の予約をぜんぶ取り消します (閉鎖中なら、開放されます)。よろしいですか?')) return;
+    if (!window.confirm('計画閉鎖の予約をぜんぶ取り消します (閉鎖中なら、開放されます)。\nサイトに入っている方には「計画閉鎖の予約を取り消しました」のお知らせが出ます。よろしいですか?')) return;
     clBusy = true; scSay('GitHubに書き込んでいます…');
     try {
       await writeSched(null, null, 'site: schedule off');
