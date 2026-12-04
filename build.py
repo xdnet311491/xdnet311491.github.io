@@ -1137,7 +1137,7 @@ CLOSE_JS = r"""
       for (let i = 0; i < bgs.length - 1; i++) bgs[i].remove();
       const oldScript = src.querySelector('script');   // 背景を5秒ごとに切り替える仕掛け (複製では動かないので、作り直して動かす)
       scr.querySelectorAll('script').forEach((e) => e.remove());
-      scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); });
+      scr.querySelectorAll('.pb').forEach((b) => { b.disabled = true; b.setAttribute('aria-disabled', 'true'); b.style.display = 'none'; });
       const h = scr.querySelector('.perm-t'), s = scr.querySelector('.perm-s'), st = scr.querySelector('.perm-st');
       if (h) h.textContent = headText();
       if (s) s.textContent = subText('閉鎖解除後、サイトに戻れます');
@@ -1536,6 +1536,7 @@ html.perm-on .perm{display:flex}
 .pb.no{background:rgba(40,48,92,.82);color:#cfd6ff}
 .pb:not(:disabled):hover{filter:brightness(1.18);transform:translateY(-2px)}
 .pb:not(:disabled):active{transform:translateY(0) scale(.97)}
+.perm.shut .perm-btns .pb:not(.perm-go){display:none}   /* 閉鎖中は「はい/いいえ」を出さない */
 .pb:disabled{cursor:not-allowed;filter:grayscale(1) brightness(.6);opacity:.65}
 .pb:disabled::after{content:"\\26D4";position:absolute;left:1.15rem;top:50%;transform:translateY(-50%);font-size:1rem;filter:none}
 .pb:focus-visible{box-shadow:inset 0 0 0 2px #fff}
@@ -2351,6 +2352,9 @@ SOUND_JS = r"""
       const set = (ok, head, subText, note, anim) => {
         serverOk = ok;
         [yes, no].forEach((b) => { if (b) { b.disabled = !ok; b.setAttribute('aria-disabled', String(!ok)); } });
+        // 閉鎖中 (head が通常の見出しでない) は「はい/いいえ」を画面から消す。入れるようになったら戻す
+        if (ok) permEl.classList.remove('shut');
+        else if (head !== orig.h) permEl.classList.add('shut');
         // 入れないとき (確認中・つながらない・閉鎖中) は、同じ文言にそろえる。下の小さな注意書きは出さない
         put(h2, ok ? orig.h : (plan ? plan.h : (notice ? 'まもなく入場できます' : (cancelled ? '申し訳ありません、引き続き閉鎖を続けます' : '現在閉鎖中です'))), anim);
         put(sub, ok ? orig.s : (plan ? plan.s : (notice ? '閉鎖解除までもうしばらくお待ちください'
