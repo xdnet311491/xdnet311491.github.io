@@ -17,6 +17,8 @@
                     「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変わる (閉鎖はそのまま)。
                     予告を取り消すと ("notice" を外すと)、予告中の画面を見ていた人の閉鎖画面は
                     「申し訳ありません、引き続き閉鎖を続けます / 諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。」に変わる
+                    {"closed": true, "open_at": "2027-01-01T09:00:00+09:00"} は「ボタンで閉鎖して、再開の日時 (日本時間) も決めた」状態。その時刻になると自動で開放される
+                    (解除の1分前から閉鎖画面が「まもなく入場できます」に変わり、延長 (日時を後ろにずらす / 未定に戻す) すると「申し訳ありません、引き続き閉鎖を続けます」と出る)
                     ※ ボタンはGitHubに直接書き込むので、次に push する前に git pull しておく (watch.py 任せなら、エラーが出たときだけ git pull)
 
   schedule.json   ← 開発者機能の「計画閉鎖の予約」ボタンが GitHub 上に作る。{"at": "2026-12-31T23:00:00+09:00", "open_at": "2027-01-01T09:00:00+09:00"} (日本時間)
@@ -730,7 +732,7 @@ SCHED_JS = r"""
 (() => {
   const COUNT_MS = __SCHED_COUNT__ * 1000;    // 計画閉鎖のカウントダウン (閉鎖の何秒前から)
   const NOTICE_MS = __OPEN_NOTICE__ * 1000;   // 閉鎖解除の予告 (解除の何秒前から)
-  const S = { at: null, open: null, src: '', skew: 0, last: 0, inflight: null, hold: 0 };
+  const S = { at: null, open: null, src: '', mClosed: false, mOpen: null, skew: 0, last: 0, inflight: null, hold: 0 };
   const parse = (v) => { if (typeof v !== 'string' || !v) return null; const t = Date.parse(v); return isNaN(t) ? null : t; };
   async function get(url) {
     const t0 = Date.now();
@@ -745,7 +747,7 @@ SCHED_JS = r"""
   async function load() {
     if (location.protocol === 'file:' || Date.now() < S.hold) return;
     try {
-      const [v, f] = await Promise.all([get('version.json'), get('schedule.json')]);
+      const [v, f, c] = await Promise.all([get('version.json'), get('schedule.json'), get('closed.json')]);
       let at = null, open = null, src = '';
       if (f.json && Object.prototype.hasOwnProperty.call(f.json, 'at')) {
         at = parse(f.json.at); if (at != null) { open = parse(f.json.open_at); src = 'file'; }
@@ -754,6 +756,8 @@ SCHED_JS = r"""
       }
       if (at != null && open != null && open <= at) open = null;   // 解除が閉鎖より前なら、未定として扱う
       S.at = at; S.open = open; S.src = src; S.last = Date.now();
+      // ボタンでの閉鎖 (closed.json)。再開の日時 open_at が入っていれば、その時刻に自動で開放される
+      S.mClosed = !!(c.json && c.json.closed); S.mOpen = S.mClosed ? parse(c.json.open_at) : null;
     } catch (e) { /* つながらないときは、前回の値のまま */ }
   }
   function refresh(maxAge) {
@@ -768,7 +772,9 @@ SCHED_JS = r"""
   // カウントダウンの時間に入った、または閉鎖中
   const closing = () => S.at != null && S.at - now() <= COUNT_MS && (S.open == null || now() < S.open);
   // 解除の時刻を過ぎた
-  const justOpened = () => S.at != null && S.open != null && now() >= S.open;
+  // ボタンでの閉鎖が、再開の日時を過ぎて終わった (closed.json は閉鎖のままでも、閉鎖扱いにしない)
+  const manualOpened = () => S.mClosed && S.mOpen != null && now() >= S.mOpen;
+  const justOpened = () => (S.at != null && S.open != null && now() >= S.open) || manualOpened();
   const WD = '日月火水木金土';
   const p2 = (n) => String(n).padStart(2, '0');
   const jst = (t) => new Date(t + 9 * 3600000);
@@ -788,10 +794,13 @@ SCHED_JS = r"""
     return (d.getUTCFullYear() === n.getUTCFullYear() ? '' : d.getUTCFullYear() + '年') + (d.getUTCMonth() + 1) + '月' + d.getUTCDate() + '日 ' + s;
   }
   const openLine = (open) => (open == null ? '再開時期は未定です' : fmtShort(open) + 'ごろに閉鎖解除をする予定です');
-  // 計画閉鎖中の画面の文言。memo は画面ごとに1つ持つ (前に見せた内容を覚えて、延長されたかを判断する)
+  // 閉鎖中の画面の文言。memo は画面ごとに1つ持つ (前に見せた内容を覚えて、延長されたかを判断する)
+  //   open: 解除の日時 (ミリ秒。未定なら null)  head: 閉鎖中の見出し  manual: ボタンでの閉鎖か
   //   kind: 'plan' (閉鎖中) / 'notice' (解除の予告) / 'extended' (延長のお詫び)。justExtended は延長に変わった瞬間だけ true
-  function screen(memo) {
-    const open = S.open, p = memo.prev;
+  //   ボタンで閉鎖して、再開の日時を一度も決めていないとき (manual かつ open が null かつ初回) は null (= 従来の文言)
+  function screen(memo, open, head, manual) {
+    const p = memo.prev;
+    if (manual && open == null && !p) return null;
     const left = open == null ? null : open - now();
     // 予告に入ったら、解除の時刻が変わらないかぎり予告のまま (時計の細かいずれで行ったり来たりしない)
     const notice = left != null && (left <= NOTICE_MS || !!(p && p.notice && p.open === open));
@@ -804,9 +813,19 @@ SCHED_JS = r"""
     memo.prev = { open, notice };
     if (notice) return { kind: 'notice', h: 'まもなく入場できます', s: '閉鎖解除までもうしばらくお待ちください', justExtended: false };
     if (memo.extended) return { kind: 'extended', h: '申し訳ありません、引き続き閉鎖を続けます', s: '諸事情により閉鎖が延長されました。' + openLine(open) + '。', justExtended: just };
-    return { kind: 'plan', h: '現在計画閉鎖中です', s: openLine(open), justExtended: false };
+    return { kind: 'plan', h: head, s: openLine(open), justExtended: false };
   }
   const resetMemo = (memo) => { memo.prev = null; memo.extended = false; };
+  // いまの閉鎖の文言 (計画閉鎖 / 再開の日時つきのボタン閉鎖)。文言を変えない閉鎖 (build.py の SITE_CLOSED など) では null
+  //   buildClosed: version.json の closed  mRaw: closed.json の closed (どちらも、読んだままの値)
+  function plan(memo, buildClosed, mRaw) {
+    if (!buildClosed) {
+      if (mRaw && !manualOpened()) return screen(memo, S.mOpen, '現在閉鎖中です', true);
+      if (active()) return screen(memo, S.open, '現在計画閉鎖中です', false);
+    }
+    resetMemo(memo);
+    return null;
+  }
   const cs = Math.round(COUNT_MS / 1000);
   const lead = cs >= 60 ? Math.round(cs / 60) + '分' : cs + '秒';
   let lastShown = null, annEl = null;
@@ -834,11 +853,12 @@ SCHED_JS = r"""
   }, 10000);
   refresh();
   window.__osSched = {
-    refresh, now, active, passed: active, closing, justOpened, fmt, fmtShort, screen, resetMemo, announce,
-    at: () => S.at, open: () => S.open, src: () => S.src, countMs: () => COUNT_MS,
+    refresh, now, active, passed: active, closing, justOpened, manualOpened, fmt, fmtShort, screen, plan, resetMemo, announce,
+    at: () => S.at, open: () => S.open, src: () => S.src, mopen: () => S.mOpen, countMs: () => COUNT_MS,
     endLocal: () => (S.at == null ? 0 : S.at - S.skew),   // 閉鎖の時刻を、この端末の時計で言うと
     // 開発者機能が書き込んだ直後の仮の値 (GitHub Pages に反映されるまでの約2分は、読み直しで古い値に戻さない)
     set: (at, open, src) => { S.at = at; S.open = open; S.src = src || ''; S.last = Date.now(); S.hold = Date.now() + 150000; },
+    setManual: (closed, open) => { S.mClosed = !!closed; S.mOpen = closed ? open : null; S.last = Date.now(); S.hold = Date.now() + 150000; },
   };
 })();
 """
@@ -893,7 +913,7 @@ CLOSE_JS = r"""
   let timer = null, shown = false;
   // 計画閉鎖 (予約) の共通部品 (SCHED_JS)。無いときは「予約なし」として動く
   const SC = window.__osSched || { refresh: async () => {}, closing: () => false, active: () => false, justOpened: () => false, at: () => null, endLocal: () => 0,
-    countMs: () => 0, fmt: () => '', screen: () => null, resetMemo: () => {} };
+    countMs: () => 0, fmt: () => '', screen: () => null, plan: () => null, manualOpened: () => false, mopen: () => null, resetMemo: () => {} };
   const COUNT_SEC = __CLOSE_COUNT__;   // 「まもなく閉鎖されます」のカウントダウン (秒)。build.py の CLOSE_COUNT_SEC
   // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は閉鎖画面の文言が「まもなく入場できます」に変わる
   let notice = false;
@@ -902,15 +922,15 @@ CLOSE_JS = r"""
   const CANCEL = { h: '申し訳ありません、引き続き閉鎖を続けます', s: '諸事情により閉鎖解除の予告を取り消しました。閉鎖解除までしばらくお待ちください。' };
   let cancelled = false;
   // 計画閉鎖 (予約) だけで閉鎖しているときは plan に文言が入る (閉鎖中 / 解除の予告 / 延長のお詫び)。ボタンでの閉鎖 (manualClosed) のときは従来どおり
-  let plan = null, manualClosed = false;
+  let plan = null, lastA = false, lastB = false;   // lastA: version.json の closed / lastB: closed.json の closed (読んだままの値)
   const planMemo = {};
+  // 閉鎖が続いているか: build.py の SITE_CLOSED、または closed.json の閉鎖 (再開の日時が決まっていて、その時刻を過ぎていれば、閉鎖は終わり)
+  const effClosed = () => lastA || (lastB && !SC.manualOpened());
   const headText = () => (plan ? plan.h : (notice ? NOTE.h : (cancelled ? CANCEL.h : '現在閉鎖中です')));
   const subText = (dflt) => (plan ? plan.s : (notice ? NOTE.s : (cancelled ? CANCEL.s : dflt)));
   function refreshPlan() {
-    if (!manualClosed && SC.active()) {
-      plan = SC.screen(planMemo);
-      if (plan && plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます', 6);
-    } else { plan = null; SC.resetMemo(planMemo); }
+    plan = SC.plan(planMemo, lastA, lastB);
+    if (plan && plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます', 6);
   }
   // 文言を差し替えて、左から右へ流れるように出し直す (入場前の画面と同じ動き)
   function wipeText(el, text) {
@@ -978,9 +998,9 @@ CLOSE_JS = r"""
       const a = await closedNow('version.json', false);
       const b = await closedNow('closed.json', true);
       await SC.refresh();
-      manualClosed = !!(a || b);
+      lastA = !!a; lastB = !!b;
       if (isAdmin()) return;
-      if (a || b) show(null);
+      if (effClosed()) show(null);
       else if (SC.closing()) show(SC.endLocal());   // 計画閉鎖: 閉鎖の時刻ちょうどに 0 になるようにカウントダウンする
     } catch (e) { /* つながらないときは何もしない (入場前の画面とは違い、入っている人は追い出さない) */ }
   }
@@ -1018,9 +1038,9 @@ CLOSE_JS = r"""
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
         await SC.refresh();
-        manualClosed = !!(a || b);
+        lastA = !!a; lastB = !!b;
         if (over) return;
-        if (!(a || b || SC.closing())) {   // 予約が取り消された / 遠い時刻に変えられたときも引っ込む
+        if (!(effClosed() || SC.closing())) {   // 予約が取り消された / 遠い時刻に変えられたときも引っ込む
           finish(); dismiss();
           shown = false;
           timer = setInterval(check, 10000);
@@ -1170,8 +1190,8 @@ CLOSE_JS = r"""
         const a = await closedNow('version.json', false);
         const b = await closedNow('closed.json', true);
         await SC.refresh();
-        manualClosed = !!(a || b);
-        if (!(a || b || SC.closing())) offerBack(); else applyNotice();   // 予約の時刻を過ぎているあいだは、閉鎖のまま
+        lastA = !!a; lastB = !!b;
+        if (!(effClosed() || SC.closing())) offerBack(); else applyNotice();   // 予約の時刻を過ぎているあいだは、閉鎖のまま
       } catch (e) { /* つながらないときは、次の確認を待つ */ }
     };
     const onVis = () => { if (!document.hidden) poll(); };
@@ -1182,7 +1202,7 @@ CLOSE_JS = r"""
     const ps = setInterval(() => {
       if (done || opened) { clearInterval(ps); return; }
       if (SC.at() == null) return;
-      if (plan || SC.active()) applyNotice();
+      if (plan || SC.active() || SC.mopen() != null) applyNotice();
       if (!firedOpen && SC.justOpened()) { firedOpen = true; poll(); }   // 解除の時刻ちょうどに、「お待たせいたしました」を出す
     }, 1000);
 
@@ -2253,7 +2273,7 @@ SOUND_JS = r"""
       const adm = permEl.querySelector('.perm-adm');
       const orig = { h: h2 ? h2.textContent : '', s: sub ? sub.textContent : '' };
       const SKEY = 'osaito-dev-ok';
-      const SC = window.__osSched || { refresh: async () => {}, passed: () => false, active: () => false, justOpened: () => false, screen: () => null, resetMemo: () => {} };   // 計画閉鎖の時刻 (SCHED_JS)
+      const SC = window.__osSched || { refresh: async () => {}, passed: () => false, active: () => false, justOpened: () => false, screen: () => null, plan: () => null, manualOpened: () => false, resetMemo: () => {} };   // 計画閉鎖の時刻 (SCHED_JS)
       let isAdmin = false;
       let waiting = false;   // 閉鎖中 (または未接続) の表示を、実際に見せたまま待っている間 true
       // 閉鎖解除の予告中か (closed.json の "notice": true)。予告中は「まもなく入場できます」に変わる
@@ -2261,6 +2281,7 @@ SOUND_JS = r"""
       let notice = false, shownNotice = false, cancelled = false;
       // 計画閉鎖 (予約) だけで閉鎖しているときの文言 (閉鎖中 / 解除の予告 / 延長のお詫び)。ボタンでの閉鎖のときは null で、従来どおり
       let plan = null, firedOpen = false;
+      let ra = false, rb = false;   // version.json の closed / closed.json の closed (読んだままの値)
       const memo = {};
       // 文言を差し替える。anim が true のときは、左から右へ流れるように出し直す (入場アニメと同じ動き)
       const put = (el, text, anim) => {
@@ -2352,17 +2373,19 @@ SOUND_JS = r"""
             const a = await readClosed('version.json', ctl, false);
             const b = await readClosed('closed.json', ctl, true);
             await SC.refresh();   // 計画閉鎖の時刻を過ぎていたら、閉鎖中と同じ扱い
-            manual = !!(a || b);
+            ra = !!a; rb = !!b;
+            manual = ra || (rb && !SC.manualOpened());   // ボタンでの閉鎖は、再開の日時を過ぎていれば終わり
             closed = manual || SC.active();
           } finally { clearTimeout(to); }
           if (closed) {
             if (sessionAdmin()) { admitted(); return; }
             // すでに閉鎖画面を見せているあいだに予告が出た / 取り消されたときだけ、文字を流して差し替える
             let swapAnim;
-            if (!manual && SC.active()) {   // 計画閉鎖 (予約) による閉鎖: 文言は SCHED_JS が決める
-              plan = SC.screen(memo);
+            plan = SC.plan(memo, ra, rb);
+            if (plan) {   // 計画閉鎖 / 再開の日時が決まっている閉鎖: 文言は SCHED_JS が決める
               if (plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます');
-              cancelled = false; shownNotice = false; firedOpen = false;
+              cancelled = false; shownNotice = false;
+              if (!SC.justOpened()) firedOpen = false;
               swapAnim = waiting;
             } else {
               plan = null; SC.resetMemo(memo);
@@ -2431,9 +2454,10 @@ SOUND_JS = r"""
       // 計画閉鎖の文言は、5秒ごとの確認を待たず、1秒ごとに時刻で切り替える (解除の1分前の「まもなく入場できます」・解除の時刻ちょうど)。ネットワークは使わない
       setInterval(() => {
         if (decided || isAdmin || !waiting || !plan) return;
-        if (SC.justOpened() && !SC.active()) { if (!firedOpen) { firedOpen = true; check(); } return; }
-        if (!SC.active()) return;
-        plan = SC.screen(memo);
+        if (SC.justOpened() && !firedOpen) { firedOpen = true; check(); }   // 解除の時刻を過ぎた: 閉鎖が終わったか、ほかの理由で続いているかを確かめる
+        const np = SC.plan(memo, ra, rb);
+        if (!np) return;
+        plan = np;
         if (plan.justExtended && window.__osToast) window.__osToast('閉鎖が延長されました', '申し訳ありません、引き続き閉鎖を続けます');
         set(false, '', '', '', true);
       }, 1000);
@@ -3799,6 +3823,8 @@ main input[type=password],main input[type=number]{pointer-events:auto}
 .sc-in.sc-y{width:4.8rem}
 .sc-u{color:var(--dim);font-size:.9rem}
 .sc-cap{margin:.7rem 0 0}
+.sc-pv{margin:.1rem 0 .2rem;min-height:1.2em;color:var(--glow)}
+.sc-row .dev-pw{max-width:28rem}
 #t-dev:checked ~ main label[for=t-dev]{color:var(--ink);border-bottom-color:var(--glow)}
 #t-dev:checked ~ main .p-dev{display:block}
 .tabs .t-dev{margin-left:auto;flex:none}
@@ -4156,7 +4182,9 @@ DEV_JS = r"""
   const getTok = () => { try { return localStorage.getItem(GHK) || ''; } catch (e) { return ''; } };
   let clBusy = false, clNow = null, clBuild = false, clNotice = false;
   // 計画閉鎖 (予約) の共通部品 (SCHED_JS)。無いときは「予約なし」として動く
-  const SC = window.__osSched || { refresh: async () => {}, passed: () => false, justOpened: () => false, at: () => null, open: () => null, src: () => '', fmt: () => '', now: Date.now, set: () => {} };
+  const SC = window.__osSched || { refresh: async () => {}, passed: () => false, justOpened: () => false, manualOpened: () => false, at: () => null, open: () => null, mopen: () => null,
+    src: () => '', fmt: () => '', now: Date.now, set: () => {}, setManual: () => {} };
+  const mClosed = () => !!clNow && !SC.manualOpened();   // ボタンでの閉鎖が続いている (再開の日時を過ぎて終わったものは含めない)
   const nState = document.getElementById('dev-notice-state'), nBtn = document.getElementById('dev-notice-toggle');
 
   function mainRepo() {
@@ -4178,12 +4206,16 @@ DEV_JS = r"""
   function paintNotice() {
     if (!nBtn || !nState) return;
     if (clNow === null) { nState.textContent = '確認できません'; nBtn.disabled = true; return; }
-    if (!(clNow || clBuild)) {
+    if (!(mClosed() || clBuild)) {
       if (SC.passed()) {
         nState.textContent = '計画閉鎖中は自動です (再開予定の1分前に出ます)';
         nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
       }
       nState.textContent = '公開中のため使えません';
+      nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
+    }
+    if (mClosed() && SC.mopen() != null) {
+      nState.textContent = '再開の日時が決まっているため自動です (1分前に出ます)';
       nBtn.textContent = 'サイトの閉鎖解除を予告する'; nBtn.disabled = true; return;
     }
     nState.textContent = clNotice ? '予告中 (閉鎖画面に「まもなく入場できます」と表示)' : 'していません';
@@ -4200,8 +4232,11 @@ DEV_JS = r"""
       clState.textContent = '閉鎖中 (build.py の SITE_CLOSED が True です。ボタンでは開放できません)';
       clBtn.textContent = '再確認'; return;
     }
-    const eff = clNow || SC.passed();   // 予約の時刻を過ぎていれば、ボタンで閉鎖していなくても閉鎖中
-    clState.textContent = clNow ? '閉鎖中' : (eff ? '閉鎖中 (計画閉鎖の時刻を過ぎています)' : '公開中');
+    const mc = mClosed();
+    const eff = mc || SC.passed();   // 予約の時刻を過ぎていれば、ボタンで閉鎖していなくても閉鎖中
+    const mo = SC.mopen();
+    clState.textContent = mc ? '閉鎖中 (' + (mo == null ? '再開時期は未定' : SC.fmt(mo) + 'ごろに閉鎖解除予定') + ')'
+      : (clNow ? '公開中 (再開の日時を過ぎたため、自動で開放されました)' : (eff ? '閉鎖中 (計画閉鎖の時刻を過ぎています)' : '公開中'));
     clBtn.textContent = eff ? 'サイトを開放する' : 'サイトを閉鎖する';
   }
   async function refreshClose() {
@@ -4219,9 +4254,10 @@ DEV_JS = r"""
 
   // closed.json を書き換える。notice が true なら「閉鎖解除の予告中」の印 ("notice": true) も一緒に書く。
   // 閉鎖する / 開放するときは notice を付けない (= 予告は自動で消える)
-  async function putClosed(want, notice, note) {
+  async function putClosed(want, notice, note, openAt) {
     const data = { closed: want };
     if (notice) data.notice = true;
+    if (want && openAt) data.open_at = openAt;   // 再開の日時 (日本時間つき)。この時刻になると自動で開放される
     await putJson('closed.json', data, note || (want ? 'site: close' : 'site: open'));
   }
   async function putJson(path, data, note) {
@@ -4248,15 +4284,22 @@ DEV_JS = r"""
     if (clBusy) return;
     if (clNow === null || clBuild) { if (clMsg) clMsg.textContent = ''; await refreshClose(); return; }
     const schedClosed = SC.passed();   // 計画閉鎖の時刻を過ぎている (予約が残っているかぎり、閉鎖が続く)
-    const want = !(clNow || schedClosed);
-    if (!window.confirm(want ? 'サイトを閉鎖します。入場前の方には「現在閉鎖中です」と出て入れなくなり、いま入っている方には右下に「まもなく閉鎖されます」のお知らせ (約1分のカウントダウン) が出ます。よろしいですか?'
+    const mc = mClosed();
+    const want = !(mc || schedClosed);
+    let ot = null;   // 閉鎖するときの再開の日時 (空なら未定)
+    if (want) {
+      try { ot = parseDT(moIn ? moIn.value : '', '再開の日時'); } catch (e) { scSay(e.message); return; }
+      if (ot != null && ot <= SC.now()) { scSay('再開の日時は、いま (日本時間) より後にしてください。'); return; }
+    }
+    if (!window.confirm(want ? 'サイトを閉鎖します。入場前の方には「現在閉鎖中です」と出て入れなくなり、いま入っている方には右下に「まもなく閉鎖されます」のお知らせ (約1分のカウントダウン) が出ます。\n'
+                               + (ot == null ? '再開時期は未定にします。' : SC.fmt(ot) + 'ごろに自動で開放します。') + 'よろしいですか?'
                              : 'サイトを開放します。一般の方が入れるようになります。' + (schedClosed ? '計画閉鎖の予約も取り消します。' : '') + 'よろしいですか?')) return;
     clBusy = true; clBtn.disabled = true; if (clMsg) clMsg.textContent = 'GitHubに書き込んでいます…';
     try {
-      if (want) await putClosed(true);
+      if (want) { await putClosed(true, false, undefined, ot == null ? '' : isoOf(ot)); SC.setManual(true, ot); }
       else {
         if (schedClosed) { await putJson('schedule.json', { at: null, open_at: null }, 'site: schedule off'); SC.set(null, null, ''); }   // 時刻を過ぎた予約を残すと、また閉鎖されてしまう
-        if (clNow) await putClosed(false);
+        if (mc) { await putClosed(false); SC.setManual(false, null); }
       }
       clNow = want; clNotice = false; paintClose();
       if (clMsg) clMsg.textContent = '書き込みました。GitHub Pages に反映されるまで1〜2分かかります。';
@@ -4266,7 +4309,7 @@ DEV_JS = r"""
   // 「サイトの閉鎖解除を予告する」: 閉鎖はそのまま、閉鎖画面の文言だけ「まもなく入場できます」に変える (もう一度押すと取り消し)
   on('dev-notice-toggle', async () => {
     if (clBusy) return;
-    if (clNow === null || !(clNow || clBuild)) return;
+    if (clNow === null || !(mClosed() || clBuild) || (mClosed() && SC.mopen() != null)) return;
     const want = !clNotice;
     if (!window.confirm(want ? '閉鎖画面の文言を「まもなく入場できます / 閉鎖解除までもうしばらくお待ちください」に変えます (閉鎖はそのままです)。よろしいですか?'
                              : '予告を取り消します。予告を見ていた方の閉鎖画面には「申し訳ありません、引き続き閉鎖を続けます」と表示されます (閉鎖はそのままです)。よろしいですか?')) return;
@@ -4291,46 +4334,23 @@ DEV_JS = r"""
     if (clMsg) clMsg.textContent = 'トークンを消しました。'; paintClose();
   });
 
-  // ---------- 計画閉鎖の予約 (GitHub上の schedule.json を書き換える。日本時間) ----------
-  const scState = document.getElementById('dev-sched-state');
-  const K = ['y', 'mo', 'd', 'h', 'mi', 's'];
-  const scIn = {}, soIn = {};   // 閉鎖の日時の入力欄 / 再開 (閉鎖解除) の日時の入力欄
-  K.forEach((k) => { scIn[k] = document.getElementById('dev-sc-' + k); soIn[k] = document.getElementById('dev-so-' + k); });
-  let scFilled = false;
-  const scSay = (t) => { if (clMsg) clMsg.textContent = t; };
-  const fillFields = (ins, t) => {
-    if (!ins.y) return;
-    const d = new Date(t + 9 * 3600000);
-    ins.y.value = d.getUTCFullYear(); ins.mo.value = d.getUTCMonth() + 1; ins.d.value = d.getUTCDate();
-    ins.h.value = d.getUTCHours(); ins.mi.value = d.getUTCMinutes(); ins.s.value = d.getUTCSeconds();
-  };
-  const clearFields = (ins) => { K.forEach((k) => { if (ins[k]) ins[k].value = ''; }); };
-  function paintSched() {
-    if (!scState) return;
-    const at = SC.at(), op = SC.open();
-    if (at == null) { scState.textContent = '予約なし'; return; }
-    const openTxt = op == null ? '再開時期は未定' : SC.fmt(op) + 'ごろに閉鎖解除予定';
-    let st;
-    if (SC.justOpened()) st = '閉鎖は解除されました (' + SC.fmt(at) + ' から ' + SC.fmt(op) + ' まで閉鎖していました)';
-    else if (SC.passed()) st = '計画閉鎖中 (' + openTxt + ')';
-    else st = SC.fmt(at) + '(日本時間)に閉鎖予定 (' + openTxt + ')';
-    scState.textContent = st + (SC.src() === 'build' ? ' [build.py]' : '');
-    if (!scFilled && scIn.y) {   // 予約が入っていれば、入力欄に出して、直しやすくする
-      scFilled = true;
-      fillFields(scIn, at);
-      if (op != null) fillFields(soIn, op);
-    }
-  }
-  // 入力欄 → 日本時間の時刻 (ミリ秒)。ぜんぶ空なら null。おかしければエラーの文を投げる
-  function readAt(ins, label) {
-    if (K.every((k) => !ins[k] || ins[k].value.trim() === '')) return null;
-    const n = (el, dflt) => { const t = el ? el.value.trim() : ''; return t === '' ? dflt : Number(t); };
-    const y = n(ins.y, NaN), mo = n(ins.mo, NaN), d = n(ins.d, NaN), h = n(ins.h, NaN), mi = n(ins.mi, 0), s = n(ins.s, 0);
-    if (![y, mo, d, h, mi, s].every(Number.isInteger)) throw new Error(label + 'の年・月・日・時を数字で入れてください (分・秒は空のままなら 0 です)。');
+  // ---------- 日時の入力 (数字をそのまま打ち込む。日本時間) ----------
+  // 「2026/12/31 23:00」「2026-12-31 23:00:30」「2026年12月31日 23時00分」「202612312300」「20261231 2300」のどれでも読める (全角の数字もOK。分・秒は省略できる)
+  const FW = (t) => String(t).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  function parseDT(text, label) {
+    const raw = FW(text || '').trim();
+    if (!raw) return null;
+    const g = raw.split(/\D+/).filter(Boolean);
+    let q;
+    if (g.length === 1 && (g[0].length === 12 || g[0].length === 14)) q = [g[0].slice(0, 4), g[0].slice(4, 6), g[0].slice(6, 8), g[0].slice(8, 10), g[0].slice(10, 12), g[0].slice(12, 14)];
+    else if (g.length === 2 && g[0].length === 8 && (g[1].length === 4 || g[1].length === 6)) q = [g[0].slice(0, 4), g[0].slice(4, 6), g[0].slice(6, 8), g[1].slice(0, 2), g[1].slice(2, 4), g[1].slice(4, 6)];
+    else q = g;
+    if (q.length < 4 || q.length > 6 || q[0].length !== 4) throw new Error(label + 'は「2026/12/31 23:00」のように、年・月・日・時 (・分・秒) を数字で入れてください。');
+    const y = Number(q[0]), mo = Number(q[1]), d = Number(q[2]), h = Number(q[3]), mi = Number(q[4] || 0), s = Number(q[5] || 0);
     const t = Date.UTC(y, mo - 1, d, h - 9, mi, s);   // 入れた数字は日本時間 (UTC+9)
     const c = new Date(t + 9 * 3600000);
     if (y < 2000 || y > 2100 || c.getUTCFullYear() !== y || c.getUTCMonth() !== mo - 1 || c.getUTCDate() !== d
-        || c.getUTCHours() !== h || c.getUTCMinutes() !== mi || c.getUTCSeconds() !== s) throw new Error(label + 'の日時が存在しない日時です。');
+        || c.getUTCHours() !== h || c.getUTCMinutes() !== mi || c.getUTCSeconds() !== s) throw new Error(label + 'が存在しない日時です。');
     return t;
   }
   const isoOf = (t) => {
@@ -4338,15 +4358,83 @@ DEV_JS = r"""
     return String(d.getUTCFullYear()).padStart(4, '0') + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate())
       + 'T' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + ':' + p2(d.getUTCSeconds()) + '+09:00';
   };
+  const inputText = (t) => {   // 入力欄に戻すときの書き方
+    const d = new Date(t + 9 * 3600000), p2 = (v) => String(v).padStart(2, '0');
+    return d.getUTCFullYear() + '/' + p2(d.getUTCMonth() + 1) + '/' + p2(d.getUTCDate()) + ' ' + p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes())
+      + (d.getUTCSeconds() ? ':' + p2(d.getUTCSeconds()) : '');
+  };
+  // 入力欄の下に、読み取った日時 (日本時間) を出す。読めないときは、書き方を出す
+  const pvOf = (inp, pv, label) => {
+    if (!inp || !pv) return;
+    const upd = () => {
+      try { const t = parseDT(inp.value, label); pv.textContent = t == null ? '' : '→ ' + SC.fmt(t) + ' (日本時間)'; }
+      catch (e) { pv.textContent = e.message; }
+    };
+    inp.addEventListener('input', upd);
+    inp.__pv = upd;
+  };
+  const setField = (inp, t) => { if (!inp) return; inp.value = t == null ? '' : inputText(t); if (inp.__pv) inp.__pv(); };
+
+  // ---------- 再開の日時 (ボタンでの閉鎖 / 閉鎖中の日時の直し・延長) ----------
+  const moIn = document.getElementById('dev-mo-in');
+  pvOf(moIn, document.getElementById('dev-mo-pv'), '再開の日時');
+  const scSay = (t) => { if (clMsg) clMsg.textContent = t; };
+  const WAIT = 'GitHub Pages に反映されるまで1〜2分かかります。';
+  // いまの閉鎖 (ボタンでの閉鎖 / 計画閉鎖) の再開の日時を、書き換える。ot が null なら「未定」(= 延長)
+  async function saveReopen(ot, note, okMsg) {
+    if (clBusy) return;
+    const mc = mClosed();
+    if (!mc && !SC.passed()) { scSay('いま閉鎖していません。「サイトを閉鎖する」を押すときに、この欄の日時が再開の日時として使われます。'); return; }
+    if (ot != null && ot <= SC.now()) { scSay('再開の日時は、いま (日本時間) より後にしてください。'); return; }
+    if (!window.confirm(ot == null
+        ? '再開時期を「未定」にします。閉鎖画面には「申し訳ありません、引き続き閉鎖を続けます」と出て、自動では開放されなくなります。よろしいですか?'
+        : SC.fmt(ot) + 'ごろに閉鎖を解除する予定にします。いまの予定より後ろにずらす場合は、閉鎖画面に「申し訳ありません、引き続き閉鎖を続けます」と出ます。よろしいですか?')) return;
+    clBusy = true; scSay('GitHubに書き込んでいます…');
+    try {
+      if (mc) { await putClosed(true, false, note, ot == null ? '' : isoOf(ot)); SC.setManual(true, ot); }
+      else { await writeSched(SC.at(), ot, note); }
+      paintClose(); scSay(okMsg + WAIT);
+    } catch (e) { scSay(e.message || '失敗しました。'); }
+    clBusy = false;
+  }
+  on('dev-mopen-save', () => {
+    let ot;
+    try { ot = parseDT(moIn ? moIn.value : '', '再開の日時'); } catch (e) { scSay(e.message); return; }
+    if (ot == null) { scSay('再開の日時を入れてください (未定にするときは「再開を未定にする」を押してください)。'); return; }
+    saveReopen(ot, 'site: reopen at ' + isoOf(ot), '再開の日時を保存しました。');
+  });
+  on('dev-mopen-undecided', () => { setField(moIn, null); saveReopen(null, 'site: reopen undecided', '再開時期を未定にしました。'); });
+
+  // ---------- 計画閉鎖の予約 (GitHub上の schedule.json を書き換える。日本時間) ----------
+  const scState = document.getElementById('dev-sched-state');
+  const scIn = document.getElementById('dev-sc-in'), soIn = document.getElementById('dev-so-in');   // 閉鎖の日時 / 再開 (閉鎖解除) の日時
+  pvOf(scIn, document.getElementById('dev-sc-pv'), '閉鎖の日時');
+  pvOf(soIn, document.getElementById('dev-so-pv'), '再開の日時');
+  let scFilled = false;
+  function paintSched() {
+    if (!scState) return;
+    const at = SC.at(), op = SC.open();
+    if (at == null) { scState.textContent = '予約なし'; return; }
+    const openTxt = op == null ? '再開時期は未定' : SC.fmt(op) + 'ごろに閉鎖解除予定';
+    let st;
+    if (SC.justOpened() && op != null && SC.now() >= op) st = '閉鎖は解除されました (' + SC.fmt(at) + ' から ' + SC.fmt(op) + ' まで閉鎖していました)';
+    else if (SC.passed()) st = '計画閉鎖中 (' + openTxt + ')';
+    else st = SC.fmt(at) + '(日本時間)に閉鎖予定 (' + openTxt + ')';
+    scState.textContent = st + (SC.src() === 'build' ? ' [build.py]' : '');
+    if (!scFilled && scIn) {   // 予約が入っていれば、入力欄に出して、直しやすくする
+      scFilled = true;
+      setField(scIn, at);
+      if (op != null) setField(soIn, op);
+    }
+  }
   async function writeSched(ct, ot, note) {
     await putJson('schedule.json', { at: ct == null ? null : isoOf(ct), open_at: ot == null ? null : isoOf(ot) }, note);
     SC.set(ct, ot, ct == null ? '' : 'file');
   }
-  const WAIT = 'GitHub Pages に反映されるまで1〜2分かかります。';
   on('dev-sched-set', async () => {
     if (clBusy) return;
     let ct, ot;
-    try { ct = readAt(scIn, '閉鎖'); ot = readAt(soIn, '再開'); } catch (e) { scSay(e.message); return; }
+    try { ct = parseDT(scIn ? scIn.value : '', '閉鎖の日時'); ot = parseDT(soIn ? soIn.value : '', '再開の日時'); } catch (e) { scSay(e.message); return; }
     if (ct == null) { scSay('閉鎖する日時を入れてください。'); return; }
     if (SC.at() !== ct && ct <= SC.now()) { scSay('閉鎖の日時は、いま (日本時間) より後にしてください。(すぐ閉鎖したいときは「サイトを閉鎖する」を使ってください)'); return; }
     if (ot != null && ot <= ct) { scSay('再開の日時は、閉鎖の日時より後にしてください。'); return; }
@@ -4373,7 +4461,7 @@ DEV_JS = r"""
     clBusy = true; scSay('GitHubに書き込んでいます…');
     try {
       await writeSched(at, null, 'site: schedule open undecided');
-      clearFields(soIn); paintClose(); scSay('再開時期を未定にしました。' + WAIT);
+      setField(soIn, null); paintClose(); scSay('再開時期を未定にしました。' + WAIT);
     } catch (e) { scSay(e.message || '失敗しました。'); }
     clBusy = false;
   });
@@ -4384,7 +4472,7 @@ DEV_JS = r"""
     clBusy = true; scSay('GitHubに書き込んでいます…');
     try {
       await writeSched(null, null, 'site: schedule off');
-      scFilled = false; clearFields(scIn); clearFields(soIn); paintClose(); scSay('予約を取り消しました。' + WAIT);
+      scFilled = false; setField(scIn, null); setField(soIn, null); paintClose(); scSay('予約を取り消しました。' + WAIT);
     } catch (e) { scSay(e.message || '失敗しました。'); }
     clBusy = false;
   });
@@ -4423,25 +4511,19 @@ def dev_panel_html() -> str:
         '<button type="button" class="tgl" id="dev-close-toggle">サイトを閉鎖する</button></div>'
         '<div class="sw"><span class="sw-t">閉鎖解除の予告: <b id="dev-notice-state">確認中…</b></span>'
         '<button type="button" class="tgl" id="dev-notice-toggle" disabled>サイトの閉鎖解除を予告する</button></div>'
+        '<p class="rp-note sc-cap">再開の日時 (日本時間。「サイトを閉鎖する」を押すときと、閉鎖中の直し・延長に使う。空なら「再開時期は未定」)</p>'
+        '<div class="dev-row sc-row"><input type="text" id="dev-mo-in" class="dev-pw" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例: 2027/1/1 9:00 (数字だけ 202701010900 でもOK)" aria-label="再開の日時"></div>'
+        '<p class="rp-note sc-pv" id="dev-mo-pv"></p>'
+        '<div class="dev-row sc-row">'
+        '<button type="button" class="tgl" id="dev-mopen-save">再開日時を保存</button>'
+        '<button type="button" class="tgl" id="dev-mopen-undecided">再開を未定にする</button></div>'
         '<div class="sw"><span class="sw-t">計画閉鎖の予約 (日本時間): <b id="dev-sched-state">確認中…</b></span></div>'
         '<p class="rp-note sc-cap">閉鎖する日時</p>'
-        '<div class="dev-row sc-row">'
-        '<input type="number" id="dev-sc-y" class="dev-pw sc-in sc-y" inputmode="numeric" placeholder="2026" aria-label="年"><span class="sc-u">年</span>'
-        '<input type="number" id="dev-sc-mo" class="dev-pw sc-in" inputmode="numeric" placeholder="12" aria-label="月"><span class="sc-u">月</span>'
-        '<input type="number" id="dev-sc-d" class="dev-pw sc-in" inputmode="numeric" placeholder="31" aria-label="日"><span class="sc-u">日</span>'
-        '<input type="number" id="dev-sc-h" class="dev-pw sc-in" inputmode="numeric" placeholder="23" aria-label="時"><span class="sc-u">時</span>'
-        '<input type="number" id="dev-sc-mi" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="分"><span class="sc-u">分</span>'
-        '<input type="number" id="dev-sc-s" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="秒"><span class="sc-u">秒</span>'
-        '</div>'
+        '<div class="dev-row sc-row"><input type="text" id="dev-sc-in" class="dev-pw" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例: 2026/12/31 23:00" aria-label="閉鎖する日時"></div>'
+        '<p class="rp-note sc-pv" id="dev-sc-pv"></p>'
         '<p class="rp-note sc-cap">閉鎖を解除する日時 (空のままなら「再開時期は未定」)</p>'
-        '<div class="dev-row sc-row">'
-        '<input type="number" id="dev-so-y" class="dev-pw sc-in sc-y" inputmode="numeric" placeholder="2027" aria-label="年"><span class="sc-u">年</span>'
-        '<input type="number" id="dev-so-mo" class="dev-pw sc-in" inputmode="numeric" placeholder="1" aria-label="月"><span class="sc-u">月</span>'
-        '<input type="number" id="dev-so-d" class="dev-pw sc-in" inputmode="numeric" placeholder="1" aria-label="日"><span class="sc-u">日</span>'
-        '<input type="number" id="dev-so-h" class="dev-pw sc-in" inputmode="numeric" placeholder="9" aria-label="時"><span class="sc-u">時</span>'
-        '<input type="number" id="dev-so-mi" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="分"><span class="sc-u">分</span>'
-        '<input type="number" id="dev-so-s" class="dev-pw sc-in" inputmode="numeric" placeholder="00" aria-label="秒"><span class="sc-u">秒</span>'
-        '</div>'
+        '<div class="dev-row sc-row"><input type="text" id="dev-so-in" class="dev-pw" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="例: 2027/1/1 9:00" aria-label="閉鎖を解除する日時"></div>'
+        '<p class="rp-note sc-pv" id="dev-so-pv"></p>'
         '<div class="dev-row sc-row">'
         '<button type="button" class="tgl" id="dev-sched-set">予約を保存</button>'
         '<button type="button" class="tgl" id="dev-sched-undecided">再開を未定にする</button>'
